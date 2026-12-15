@@ -23,8 +23,12 @@ For Frederico's selected `/home/fred/co-scientist-outputs/spoolripper` workspace
 `/home/fred/co-scientist-outputs/projectPurge/spoolripper` expendable tree, see
 [deployment/README.md](deployment/README.md). The one-ZIP delivery restores both
 Git histories, builds/tests locally and supplies launchers. It neither configures
-SIM990 nor starts a permanent service. Retained spool evidence stays outside the
-expendable tree.
+SIM990 nor starts a permanent service. The corrected installer keeps retained
+runtime data at `/home/fred/co-scientist-outputs/tmspool/spoolripper`, on the
+approved non-`sync` mount, with a kernel-FD mount-policy check at setup and launch.
+Private test fixtures also use that mount, not synchronous coSci. The incremental
+fsfix updater fast-forwards the existing checkout without resetting local work.
+No existing LP01 files, old spool roots or mount settings are changed.
 
 ## 1. Build and run the offline checks
 

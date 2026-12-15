@@ -2,6 +2,8 @@
 
 ## 0.2.0-operator — December 15, 2026
 
+- Correct deployment filesystem placement after alpha's unchanged-binary tmpfs comparison passed all 38 core checks: use the approved private tmspool/spoolripper runtime and .test-tmp, not synchronous coSci. Add an actual kernel-FD mount guard (expected mount/source/type, writable/non-sync policy, private owned directory), guarded launcher, 14 deployment checks and local-bundle fast-forward updater. No C/parser/test timeout change, state migration, old-root removal, remount or existing LP01 modification.
+
 - Add a local Git-bundle restoration/build helper and deployment guide for the selected persistent workspace and separate projectPurge tree; no runtime behavior change, source reset, automatic purge, SIM990 configuration or service autostart.
 
 - Add explicit host-side `ABORT CLOSE [reason]`: retain the unresolved wire range and unverified decoded prefix in an ABORTED action, with hashes, owner UID, time and fault context; advance the closed checkpoint without erasing the journal.

@@ -1,64 +1,78 @@
 #!/usr/bin/env bash
-# Local deployment helper for Frederico Carlos Wilhelms.
-# Assistance: Academia Co-scientist / Academia.edu, GPT-6.1 Sol,
-# remote headless Linux. This does not configure or start SIM990.
+# Frederico Carlos Wilhelms; Academia Co-scientist / Academia.edu, GPT-6.1 Sol,
+# remote headless Linux. Host-only; no remount, migration, cleanup or autostart.
 set -euo pipefail
 umask 077
-
 workspace=${SPOOLRIPPER_WORKSPACE:-/home/fred/co-scientist-outputs/spoolripper}
 scratch=${SPOOLRIPPER_SCRATCH:-/home/fred/co-scientist-outputs/projectPurge/spoolripper}
+runtime=${SPOOLRIPPER_RUNTIME:-/home/fred/co-scientist-outputs/tmspool/spoolripper}
+runtime_mount=${SPOOLRIPPER_RUNTIME_MOUNT:-/home/fred/co-scientist-outputs/tmspool}
+runtime_source=${SPOOLRIPPER_RUNTIME_SOURCE:-/dev/mapper/vgSDD-tmspool}
+runtime_fstype=${SPOOLRIPPER_RUNTIME_FSTYPE:-ext4}
+test_tmp="$runtime/.test-tmp"
 package=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
-rebuild=0
-system_python=0
+guard="$package/runtime_guard.py"
+rebuild=0; system_python=0; check_only=0
 for arg in "$@"; do
     case "$arg" in
         --rebuild) rebuild=1 ;;
         --system-python) system_python=1 ;;
+        --check-runtime) check_only=1 ;;
         --help)
-            printf '%s\n' 'Usage: bash install-local.sh [--rebuild] [--system-python]' \
-              'Default: restore both Git bundles, create a private renderer venv, build/test; do not start services.' \
-              '--rebuild: rebuild existing working trees in place; no reset, clone, config overwrite or cleanup.' \
-              '--system-python: use already provisioned python3 instead of creating/installing a venv.' \
-              'Override paths with SPOOLRIPPER_WORKSPACE and SPOOLRIPPER_SCRATCH.'
+            printf '%s\n' 'Usage: bash install-local.sh [--rebuild] [--system-python] [--check-runtime]' \
+              '--rebuild: build/test existing checkouts; never reset source or overwrite existing config/launchers.' \
+              '--system-python: use preprovisioned Python instead of installing a private renderer venv.' \
+              '--check-runtime: read-only actual-mount/private-directory preflight; create nothing.' \
+              'Runtime: private tmspool/spoolripper; tests: runtime/.test-tmp; never the old synchronous coSci root.'
             exit 0 ;;
         *) printf 'Unknown option: %s\n' "$arg" >&2; exit 2 ;;
     esac
 done
 fail() { printf 'SETUP STOPPED: %s\n' "$*" >&2; exit 1; }
-for tool in git make cc python3 pkg-config; do
-    command -v "$tool" >/dev/null || fail "missing $tool; see README.md for local Debian prerequisites"
+command -v python3 >/dev/null || fail 'python3 missing'
+[[ -f "$guard" ]] || fail 'runtime_guard.py must accompany this installer'
+guard_runtime() {
+    python3 "$guard" --runtime "$1" --mountpoint "$runtime_mount" \
+      --source "$runtime_source" --fstype "$runtime_fstype" "${@:2}"
+}
+guard_runtime "$runtime"
+if (( check_only )); then exit 0; fi
+for tool in git make cc pkg-config sha256sum; do
+    command -v "$tool" >/dev/null || fail "missing $tool; see deployment README.md"
 done
-pkg-config --exists ncurses openssl || fail 'ncurses/OpenSSL development packages missing; see README.md'
-[[ "$workspace" == /* && "$scratch" == /* ]] || fail 'workspace and scratch paths must be absolute'
-[[ "$workspace" != *$'\n'* && "$scratch" != *$'\n'* ]] || fail 'newline in path'
-python3 - "$workspace" "$scratch" <<'PY'
+pkg-config --exists ncurses openssl || fail 'ncurses/OpenSSL development packages missing'
+python3 - "$workspace" "$scratch" "$runtime" "$test_tmp" <<'PY'
 from pathlib import Path
 import sys
-workspace, scratch = map(lambda p: Path(p).resolve(), sys.argv[1:])
-if workspace == scratch or workspace in scratch.parents or scratch in workspace.parents:
-    raise SystemExit('Workspace and expendable tree must be separate, non-nested directories')
-if len(str(workspace / 'spool/.run/LP01.sock').encode()) > 107:
-    raise SystemExit('Workspace path is too long for the private Unix control sockets')
-# The test harness also creates private sockets below TMPDIR.
-if len(str(scratch / 'tmp/lprip-12345678/.run/LP01.sock').encode()) > 107:
-    raise SystemExit('Expendable path is too long for test-harness Unix sockets')
+if any(not Path(p).is_absolute() or any(c.isspace() for c in p) for p in sys.argv[1:]):
+    raise SystemExit('Installation paths must be absolute and contain no whitespace (Makefile constraint)')
+workspace, scratch, runtime, test_tmp = map(lambda p: Path(p).resolve(), sys.argv[1:])
+roots = [workspace, scratch, runtime]
+for i, root in enumerate(roots):
+    for other in roots[i+1:]:
+        if root == other or root in other.parents or other in root.parents:
+            raise SystemExit('Source, expendable and runtime roots must be separate/non-nested')
+if len(str(runtime / '.run/AAAAAAAAAAAAAAAA.sock').encode()) > 107:
+    raise SystemExit('Runtime root too long for maximum-length printer IDs')
+if len(str(test_tmp / 'lprip-12345678/.run/LP01.sock').encode()) > 107:
+    raise SystemExit('Test fixture path too long for Unix control sockets')
 PY
-
 if (( rebuild )); then
     git -C "$workspace/lprip" rev-parse --git-dir >/dev/null || fail 'existing lprip checkout not found'
     git -C "$workspace/prt1403" rev-parse --git-dir >/dev/null || fail 'existing prt1403 checkout not found'
 else
-    [[ -f "$package/manifest.json" && -f "$package/SHA256SUMS" ]] || fail 'run the installer from the extracted deployment package'
+    [[ -f "$package/manifest.json" && -f "$package/SHA256SUMS" ]] || fail 'use the extracted delivery package'
     (cd -- "$package" && sha256sum -c SHA256SUMS) || fail 'package integrity check failed'
-    for target in lprip prt1403 bin config.env spool docs; do
-        [[ ! -e "$workspace/$target" && ! -L "$workspace/$target" ]] || fail "existing $workspace/$target; nothing will be replaced (use --rebuild for an existing installation)"
+    for target in lprip prt1403 bin config.env docs; do
+        [[ ! -e "$workspace/$target" && ! -L "$workspace/$target" ]] || fail "existing $workspace/$target will not be replaced; use the incremental update/rebuild procedure"
     done
 fi
-mkdir -p -- "$workspace" "$scratch/build/lprip" "$scratch/build/prt1403" "$scratch/tmp" "$scratch/cache"
-export TMPDIR="$scratch/tmp" PIP_CACHE_DIR="$scratch/cache/pip" PYTHONDONTWRITEBYTECODE=1
+mkdir -p -- "$workspace" "$scratch/build/lprip" "$scratch/build/prt1403" "$scratch/cache"
+guard_runtime "$runtime" --create
+guard_runtime "$test_tmp" --create
+export TMPDIR="$test_tmp" PIP_CACHE_DIR="$scratch/cache/pip" PYTHONDONTWRITEBYTECODE=1
 
 if (( ! rebuild )); then
-    # No network clone/fetch/push. Bundles retain the actual source histories.
     for repo in lprip prt1403; do
         branch=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]]["branch"])' "$package/manifest.json" "$repo")
         expected=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]]["commit"])' "$package/manifest.json" "$repo")
@@ -71,53 +85,71 @@ if (( ! rebuild )); then
     if ! git -C "$workspace/prt1403" show-ref --verify --quiet refs/heads/main; then
         git -C "$workspace/prt1403" branch main 48665d733849eb6dfee1a8529c280c3a0875cbb4
     fi
-    mkdir -m 700 -- "$workspace/spool" "$workspace/bin"
+    mkdir -m 700 -- "$workspace/bin"
     cp -R -- "$package/docs" "$workspace/docs"
-    # Preserve historical source links without duplicating either project.
     ln -s ../lprip "$workspace/docs/lprip"
     ln -s ../prt1403 "$workspace/docs/prt1403"
 fi
 
-python=python3
-if (( ! system_python )); then
-    if [[ ! -x "$scratch/venv/bin/python" ]]; then
-        python3 -m venv "$scratch/venv" || fail 'cannot create renderer venv; install python3-venv locally'
-    fi
-    python="$scratch/venv/bin/python"
-    # This is a LOCAL-HOST installer. Co-scientist sandbox validation uses
-    # --system-python with dependencies already installed through cos-install.
-    "$python" -m pip install -r "$workspace/prt1403/requirements.txt" -r "$workspace/prt1403/tests/requirements-sim990.txt"
-else
+# Preserve existing configuration. Refuse legacy roots/unguarded launchers,
+# rather than silently migrating state or replacing operator edits.
+if [[ -e "$workspace/config.env" || -L "$workspace/config.env" ]]; then
+    python3 - "$workspace/config.env" <<'PY'
+import os, stat, sys
+p=sys.argv[1]; s=os.lstat(p)
+if not stat.S_ISREG(s.st_mode) or s.st_uid!=os.geteuid() or s.st_mode & 0o077:
+    raise SystemExit('Existing config must be an owned private regular file; no chmod/rewrite performed')
+PY
+    (
+        source "$workspace/config.env"
+        [[ "${LPRIP_ROOT:-}" == "$runtime" && "${SPOOLRIPPER_RUNTIME_MOUNT:-}" == "$runtime_mount" && \
+           "${SPOOLRIPPER_RUNTIME_SOURCE:-}" == "$runtime_source" && "${SPOOLRIPPER_RUNTIME_FSTYPE:-}" == "$runtime_fstype" ]] || \
+          fail 'existing config is not the approved guarded runtime layout; manual review required (no migration performed)'
+    )
+    grep -q '^# spoolripper guarded launcher v1$' "$workspace/bin/lprip" || fail 'existing launcher not recognized as guarded; not overwritten'
+fi
+
+python="$scratch/venv/bin/python"
+if (( system_python )); then
     python=$(command -v python3)
+else
+    if [[ ! -x "$python" ]]; then
+        python3 -m venv "$scratch/venv" || fail 'cannot create venv; install local python3-venv'
+    fi
+    # LOCAL-HOST installation only. Sandbox tests use managed --system-python.
+    "$python" -m pip install -r "$workspace/prt1403/requirements.txt" -r "$workspace/prt1403/tests/requirements-sim990.txt"
 fi
 "$python" - <<'PY'
 import fpdf, fontTools, PIL, pypdf
 if not hasattr(fpdf.FPDF, 'polygon'):
-    raise SystemExit('fpdf2 is required, not legacy PyFPDF')
+    raise SystemExit('fpdf2 required, not legacy PyFPDF')
 print('Renderer dependencies:', fpdf.__version__, fontTools.__version__, PIL.__version__, pypdf.__version__)
 PY
-
+python3 -m unittest discover -s "$workspace/lprip/deployment" -p test_runtime_guard.py -v
 make -C "$workspace/lprip" test test-operator BUILD="$scratch/build/lprip"
 make -C "$workspace/prt1403" -f Makefile.sim990 test BUILD="$scratch/build/prt1403" PYTHON="$python"
 
-# Complete missing initial configuration after a failed first setup, but never
-# overwrite an existing configuration or its launchers on rebuild.
 if [[ ! -e "$workspace/config.env" && ! -L "$workspace/config.env" ]]; then
-    [[ -d "$workspace/bin" ]] || fail 'missing launcher directory; inspect the incomplete installation'
+    [[ -d "$workspace/bin" && ! -L "$workspace/bin" ]] || fail 'missing/unsafe launcher directory; inspect incomplete installation'
     for launcher in lprip prt1403 sim990_1403_filter; do
         [[ ! -e "$workspace/bin/$launcher" && ! -L "$workspace/bin/$launcher" ]] || fail "existing launcher $launcher will not be replaced"
     done
     {
-        printf '# Private host spool configuration; no simulator wiring.\n'
-        printf '# Direction: Frederico Carlos Wilhelms. Assistance: Academia Co-scientist / Academia.edu, GPT-6.1 Sol; remote headless Linux.\n'
-        printf 'LPRIP_ROOT=%q\n' "$workspace/spool"
+        printf '# Host-only guarded spool configuration. No SIM990 wiring.\n'
+        printf '# Frederico Carlos Wilhelms; Academia Co-scientist / Academia.edu, GPT-6.1 Sol; remote headless Linux.\n'
+        printf 'LPRIP_ROOT=%q\nSPOOLRIPPER_RUNTIME_MOUNT=%q\nSPOOLRIPPER_RUNTIME_SOURCE=%q\nSPOOLRIPPER_RUNTIME_FSTYPE=%q\n' \
+          "$runtime" "$runtime_mount" "$runtime_source" "$runtime_fstype"
         printf '%s\n' 'LPRIP_PRINTERS=LP01,LP02' 'LPRIP_DEFAULT_PRINTER=LP01' \
           'LPRIP_FILENAME=lp-{printer}-{date}-NNNNNN-XXXXXX' \
           'LPRIP_FILEPATH=reports/{printer}/{date}' 'LPRIP_EXTENSION=.lst' 'LPRIP_FORMAT=raw' \
           "LPRIP_DESCRIPTION='Local virtual-printer output'"
     } > "$workspace/config.env"
     {
-        printf '#!/usr/bin/env bash\nset -euo pipefail\nset -a\nsource %q\nset +a\n' "$workspace/config.env"
+        printf '#!/usr/bin/env bash\n# spoolripper guarded launcher v1\nset -euo pipefail\nset -a\nsource %q\nset +a\n' "$workspace/config.env"
+        printf '%s\n' 'for arg in "$@"; do' \
+          '  case "$arg" in --root|--root=*) echo "Use the guarded config root; wrapper --root overrides are refused" >&2; exit 2;; esac' 'done'
+        printf 'python3 %q --runtime "$LPRIP_ROOT" --mountpoint "$SPOOLRIPPER_RUNTIME_MOUNT" --source "$SPOOLRIPPER_RUNTIME_SOURCE" --fstype "$SPOOLRIPPER_RUNTIME_FSTYPE" >/dev/null\n' \
+          "$workspace/lprip/deployment/runtime_guard.py"
         printf 'exec %q "$@"\n' "$scratch/build/lprip/lprip"
     } > "$workspace/bin/lprip"
     {
@@ -130,7 +162,7 @@ if [[ ! -e "$workspace/config.env" && ! -L "$workspace/config.env" ]]; then
     } > "$workspace/bin/sim990_1403_filter"
     chmod 700 "$workspace/bin/lprip" "$workspace/bin/prt1403" "$workspace/bin/sim990_1403_filter"
 fi
-printf '\nREADY: both source checkouts built and checks passed. No persistent service was started.\n'
-printf 'Persistent workspace: %s\nExpendable work: %s\n' "$workspace" "$scratch"
-printf 'Start collector: %q serve\nIn another terminal: %q tui\n' "$workspace/bin/lprip" "$workspace/bin/lprip"
-printf 'Keep the same Python mode on rebuild; local edits, configuration and spool evidence are not reset.\n'
+printf '\nREADY: checks passed. No persistent service started.\n'
+printf 'Source/config: %s\nBuild/download: %s\nRETAINED runtime: %s\nDisposable fixtures: %s\n' "$workspace" "$scratch" "$runtime" "$test_tmp"
+printf 'Start collector: %q serve\nSeparate terminal: %q tui\n' "$workspace/bin/lprip" "$workspace/bin/lprip"
+printf 'Old workspace/spool and all accepted LP01 files were left untouched. No data migration performed.\n'

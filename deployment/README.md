@@ -1,196 +1,180 @@
-# Local spoolripper deployment
+# Guarded local spoolripper deployment — filesystem correction
 
 **Frederico Carlos Wilhelms · December 15, 2026**
 
-This package installs the **host-only prototype**: the C spooler with operator
-controls and the optional prt1403 adapter/renderer contribution. It does not wire
-a FIFO into SIM990, change accepted printer files, start a permanent service,
-install a system daemon, contact the upstream author or submit a PR.
+This supersedes the original bootstrap's filesystem layout, not the C wire
+protocol or operator semantics. The original installer placed test/runtime I/O
+on synchronous coSci. On alpha, the unchanged binary passed parser30 + separation4
++ operator4 in 0.466 s when only test TMPDIR moved to tmpfs. Do not rerun the old
+installer: use this correction.
 
-## Your selected directories
+## Approved layout
 
-- Persistent workspace: `/home/fred/co-scientist-outputs/spoolripper`
-- Download/build/expendable work: `/home/fred/co-scientist-outputs/projectPurge/spoolripper`
+| Purpose | Path |
+|---|---|
+| Source, Git history, configuration, launchers | `/home/fred/co-scientist-outputs/spoolripper` |
+| Downloads, compiled binaries, renderer venv/cache | `/home/fred/co-scientist-outputs/projectPurge/spoolripper` |
+| **Retained runtime** | `/home/fred/co-scientist-outputs/tmspool/spoolripper` |
+| Disposable private test fixtures | `/home/fred/co-scientist-outputs/tmspool/spoolripper/.test-tmp` |
 
-Sources, Git history, configuration, reports, journals and abort evidence stay in
-the persistent workspace. Compiled binaries, Python venv/cache, test fixtures and
-extracted delivery files go in the expendable tree. No automatic purge is included.
-Do not purge that tree while its binaries/venv are in use; rebuild afterwards.
+The runtime subdirectory was explicitly approved at 13:46 UTC. It is separate
+from all existing LP01 files. No mount/remount, old-root cleanup, data migration,
+SIM990 configuration change, system service or upstream publication is included.
+The old `workspace/spool` and `projectPurge/.../tmp` directories are left alone.
 
-## 1. Local Debian prerequisites
+## Existing installation: apply the incremental correction
 
-Run these on **your local Debian workstation**, only if needed:
+Download `spoolripper-local-fsfix-20261215.zip` into your existing download folder:
+
+```sh
+cd /home/fred/co-scientist-outputs/projectPurge/spoolripper
+unzip -n spoolripper-local-fsfix-20261215.zip
+bash spoolripper-fsfix/apply-local-update.sh
+```
+
+Use a fresh extraction directory if that exact fsfix extraction already exists.
+Optional external download check, before extracting:
+
+```sh
+sha256sum -c spoolripper-local-fsfix-20261215.zip.sha256
+```
+
+The updater checks internal checksums and performs a **read-only runtime mount
+preflight before updating Git**. It fast-forwards the existing lprip `main` from
+`f8c9c4f44064590582ae9d498a344bebe78d3da1` using the local Git bundle, then runs
+the new tracked installer with `--rebuild`. No reset, clean, reclone, branch
+switch or force update is used. Tracked local edits/unexpected revisions are
+refused; unrelated untracked files are preserved (Git also refuses conflicting
+untracked paths). prt1403 is not updated. No source is fetched from the network.
+If tests fail, the source fast-forward remains recorded; there is no automatic
+rollback or disposal of evidence. Rebuild after correcting the reported issue.
+
+For the reported failed initial setup, config/launchers do not yet exist; they
+are created after checks pass. Existing configuration and launchers are never
+overwritten. Legacy roots or unrecognized/unguarded launchers require manual
+review; no attempt is made to migrate a possibly live spool.
+
+Stop any operational collectors before rebuilding. Temporary test services are
+started and stopped by the tests; the operational collector is **not** autostarted.
+
+## What the guard checks
+
+`runtime_guard.py` opens the actual existing target/parent directory, obtains its
+kernel `mnt_id` through `/proc/self/fdinfo`, and reads that mount's entry from
+`/proc/self/mountinfo`. It requires:
+
+- Actual mountpoint `/home/fred/co-scientist-outputs/tmspool`.
+- Source `/dev/mapper/vgSDD-tmspool` (equivalent block-device aliases allowed).
+- ext4, writable, and no `sync` or `dirsync` in either mount-option layer.
+- A private runtime **below**, not equal to, the mount root.
+- Existing runtime/test directories owned by the invoking user with mode 0700;
+  symlink targets are refused and permissions are not silently changed.
+
+A missing expected mount/parent is not recreated. Only the approved runtime and
+its private `.test-tmp` child may be created. The guard is repeated on directory
+creation and by the generated lprip launcher before every invocation. The
+launcher refuses command-line `--root` overrides; configure the intended root
+explicitly instead. Directly running the bare C binary does not add this guard.
+These are preflight/launch checks, not atomic protection against an administrator
+changing mounts concurrently, a durability certification or crash recovery.
+
+Read-only check, creating nothing:
+
+```sh
+bash /home/fred/co-scientist-outputs/spoolripper/lprip/deployment/install-local.sh --check-runtime
+```
+
+## Checks and dependencies
+
+Setup runs 14 deployment-policy/private-directory checks; lprip's unchanged
+30 parser + four separation + four live-operator checks; and prt1403's 13 adapter
++ 10 renderer-suite methods. The latter generate real PDFs and compare ten legacy
+configurations. No collision/crash/restart-tail/reconciliation test is introduced.
+The runtime C code remains `0.2.0-operator`; no timeout increase is made.
+
+The ZIP contains full source/Git histories, not Debian packages or host binaries.
+Local Debian prerequisites, if missing:
 
 ```sh
 sudo apt update
 sudo apt install git build-essential pkg-config libncurses-dev libssl-dev python3 python3-venv unzip
 ```
 
-The ZIP contains source and full Git bundles, not precompiled host binaries or
-Debian packages. First setup creates a private renderer venv and downloads the
-Python requirements from the configured Python package index. It is source-complete,
-not a dependency-offline installer. It does not use sudo itself or alter system
-Python. `--system-python` is available only when you already provisioned fpdf2,
-fonttools, Pillow and pypdf; use the same mode on subsequent rebuilds.
+The default rebuild reuses/recreates the private renderer venv and installs the
+project requirements into it as needed. Source-complete does not mean dependency-
+offline. `--system-python` is only for an already provisioned Python environment;
+use the same Python mode consistently. Sandbox verification uses managed packages
+with this option; local venv/network installation remains a local acceptance step.
 
-## 2. Download and extract
+## Start manually after READY
 
-Download `spoolripper-local-20261215.zip` into the expendable directory. The external
-`.zip.sha256` file is optional for checking the download; the ZIP also includes
-an internal SHA256SUMS, which the installer checks before restoring sources.
-
-```sh
-mkdir -p /home/fred/co-scientist-outputs/projectPurge/spoolripper
-cd /home/fred/co-scientist-outputs/projectPurge/spoolripper
-unzip -n spoolripper-local-20261215.zip
-bash spoolripper-package/install-local.sh
-```
-
-If you downloaded the optional external checksum, check it **before** extraction:
-
-```sh
-sha256sum -c spoolripper-local-20261215.zip.sha256
-```
-
-`unzip -n` does not replace existing extraction files. Use a fresh extraction
-location for a later delivery; do not mix versions. The installer checks the
-internal checksums, restores each original Git project locally from its bundle,
-verifies its commit, builds both projects and runs their checks. It does not
-network-clone or fetch source. Existing target checkouts/configuration/spool
-folders are refused rather than replaced. If setup fails after sources were
-restored, correct the prerequisite and use the rebuild command below.
-
-## 3. Installed layout
-
-```text
-/home/fred/co-scientist-outputs/spoolripper/
-  lprip/             canonical local C project, under Git
-  prt1403/           canonical local upstream-contribution checkout, under Git
-  config.env         host spool configuration
-  bin/               convenience launchers (not a global installation)
-  spool/             PRIVATE, RETAINED reports/journals/abort actions
-  docs/              supplied design, papers and handoff records
-
-/home/fred/co-scientist-outputs/projectPurge/spoolripper/
-  spoolripper-local-20261215.zip
-  spoolripper-package/    extracted delivery, including Git bundles
-  build/                 compiled binaries
-  venv/                  isolated PDF-renderer dependencies
-  cache/                 Python download cache
-  tmp/                   isolated build/test temporary files
-```
-
-Local configuration defaults to LP01/LP02 with the explicit v1 wire profile,
-raw requested output, and reports below `spool/reports/`. The service root is
-short enough for Unix-domain sockets at the selected path. Retained spool data
-is deliberately **not** under projectPurge.
-
-The docs folder contains relative links to the two canonical source checkouts,
-not duplicate project trees, so the handoff records' source links still work.
-
-The local lprip checkout has no publishing remote. The prt1403 checkout has an
-`upstream` reference to Pynckels/prt1403, but no personal publishing fork remote.
-History and the original pinned renderer base remain available for comparison.
-The draft commit identities are retained; review your real author identity and
-any maintainer requirements before a later public contribution.
-
-## 4. Start manually
-
-In terminal A:
+Terminal A:
 
 ```sh
 /home/fred/co-scientist-outputs/spoolripper/bin/lprip serve
 ```
 
-In terminal B:
+Terminal B:
 
 ```sh
 /home/fred/co-scientist-outputs/spoolripper/bin/lprip tui
 ```
 
-The collector stays in the foreground. Ctrl-C in **that host collector terminal**
-requests orderly shutdown. This is not the SIM990 monitor escape command.
-Quitting the ncurses UI does not stop the collector.
+The collector remains in the foreground. Ctrl-C in that **host collector terminal**
+requests orderly shutdown; this is not the SIM990 monitor escape. Quitting the
+ncurses UI does not stop the collector.
 
-Synthetic demonstration only, from another host terminal:
+Synthetic producer example only (selected v1 framing, not native SIM990 output):
 
 ```sh
 printf ' First local report\n\013Second page\n\014\014\014\014\014\014\n' > \
-  /home/fred/co-scientist-outputs/spoolripper/spool/.run/LP01.fifo
+  /home/fred/co-scientist-outputs/tmspool/spoolripper/.run/LP01.fifo
 /home/fred/co-scientist-outputs/spoolripper/bin/lprip list --printer LP01
-/home/fred/co-scientist-outputs/spoolripper/bin/lprip inquire --printer LP01
 ```
 
-Do not send arbitrary existing native output through that FIFO and assume it is
-already in the selected v1 framing. No native adapter/emitter was installed.
+Retain the entire runtime: `.spool` journals/actions, reports, checkpoints and
+control state. Only `.test-tmp` holds disposable test fixtures. Never put retained
+jobs in `/tmp` or projectPurge. No automatic cleanup is installed.
 
-Operator controls remain host-side:
-
-```sh
-/home/fred/co-scientist-outputs/spoolripper/bin/lprip ABORT CLOSE --printer LP01 'operator will regenerate output manually'
-/home/fred/co-scientist-outputs/spoolripper/bin/lprip resume --printer LP01
-```
-
-ABORT CLOSE retains raw evidence and leaves the LP HELD. Establish quiet input
-and the next valid record boundary before RESUME. FINISH/COMPLETE are complete-record
-snapshot aliases, not application-success acknowledgments. See the supplied
-operator-control record for details.
-
-## 5. Render a sealed capture manually
-
-The adapter and renderer are built/tested but are not automatically invoked by
-the spooler. After the synthetic report above:
+PDF rendering remains explicitly requested, not automatically triggered:
 
 ```sh
 workspace=/home/fred/co-scientist-outputs/spoolripper
 scratch=/home/fred/co-scientist-outputs/projectPurge/spoolripper
-wire=$(find "$workspace/spool/reports/LP01" -type f -name '*.wire' -print -quit)
+runtime=/home/fred/co-scientist-outputs/tmspool/spoolripper
+wire=$(find "$runtime/reports/LP01" -type f -name '*.wire' -print -quit)
 view=$(mktemp "$scratch/report-view-XXXXXXXX")
-mkdir -p "$workspace/spool/rendered"
+mkdir -p "$runtime/rendered"
 "$workspace/bin/sim990_1403_filter" < "$wire" > "$view" &&
   "$workspace/bin/prt1403" -e --report-trailers -i "$(basename "$wire")" \
-  -o "$workspace/spool/rendered/local-demo.pdf" "$view"
+  -o "$runtime/rendered/local-demo.pdf" "$view"
 ```
 
-The renderer refuses an existing PDF unless explicitly told otherwise; do not
-add overwrite flags blindly. The adapter's printable-ASCII view is lossy and
-never substitutes for the exact `.wire` capture. No guest completion status or
-automatic guest reprint is involved.
+Existing PDF output is refused, not overwritten. The derived ASCII view is lossy;
+retain the exact wire. ABORT CLOSE/HOLD/RESUME and manual guest regeneration retain
+their existing semantics; host disposition never changes guest job status.
 
-## 6. Rebuild after purging expendable binaries/dependencies
+## Future rebuild / genuinely fresh installation
 
-Stop running host collectors before replacing binaries. Then:
+After source is updated, rebuild in place with:
 
 ```sh
 bash /home/fred/co-scientist-outputs/spoolripper/lprip/deployment/install-local.sh --rebuild
 ```
 
-This rebuilds the existing working trees and recreates the expendable venv if
-needed. It does not reclone/reset source, overwrite existing configuration or
-launchers, remove spool evidence, or delete local edits. Missing initial
-configuration can be completed after an interrupted first setup. Do not change
-workspace/scratch paths or Python mode casually after installation; launchers
-refer to the initially selected paths.
+For a genuinely fresh workstation with no target checkouts/config/launchers,
+`bash spoolripper-fsfix/install-local.sh` restores both bundled source histories.
+Do not use fresh-install mode over the current partial installation.
 
-## Verification and limits
+Cloud validation may override SPOOLRIPPER_WORKSPACE, SPOOLRIPPER_SCRATCH,
+SPOOLRIPPER_RUNTIME, SPOOLRIPPER_RUNTIME_MOUNT, SPOOLRIPPER_RUNTIME_SOURCE and
+SPOOLRIPPER_RUNTIME_FSTYPE to match an isolated sandbox mount. These do not bypass
+policy checks; production defaults are the approved alpha layout above.
 
-Setup runs 30 parser cases, four separation checks and four direct live-operator
-checks for lprip, plus 13 adapter and 10 renderer-suite methods for prt1403. The
-renderer suite includes actual PDFs and ten legacy configurations. Test services
-are temporary and shut down; no persistent service is started. Collision/crash
-recovery remain harness assumptions: no crash injection, restart-tail fixture or
-automatic-reconciliation acceptance test is added by this deployment.
-
-Host deployment still requires local acceptance. Cloud extraction/build checks
-are not evidence that your workstation, guest or hardware has already run it.
-The bundle manifest identifies exact source commits; runtime behavior remains
-lprip 0.2.0-operator and the existing local prt1403 contribution candidate.
-
-## Attribution and licensing
+## Attribution
 
 Direction: **Frederico Carlos Wilhelms**. Assistance: **Academia Co-scientist /
 Academia.edu**, **GPT-6.1 Sol**, **remote headless Linux**. TI, **Dave Pitts**,
-**Filip Pynckels**, **Matthew R. Wilson**, **Ralph Benzinger**, original contributors
-and historical-source credits remain in the respective projects/documents.
-Upstream GPL/font notices are retained in the Git bundle/checkout. No blanket
-relicensing of the separate lprip project or publishing authorization is implied.
+**Filip Pynckels**, **Matthew R. Wilson**, **Ralph Benzinger** and historical-source
+credits/notices remain. Upstream GPL/font notices are retained. No blanket
+relicensing, author contact, PR acceptance or publication permission is implied.
