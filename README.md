@@ -4,7 +4,7 @@
 
 Project author/direction: **Frederico Carlos Wilhelms**. Implementation and documentation assistance: **Academia Co-scientist / Academia.edu, GPT-6.1 Sol**, remote headless Linux.
 
-## Status: runnable offline implementation, not native SIM990 integration
+## Status: runnable host collector and regular-file sidecar; live SIM990 trial pending
 
 This directory is the single Git project for the new independent accessory. It contains:
 
@@ -16,6 +16,17 @@ This directory is the single Git project for the new independent accessory. It c
 - C parser tests and Python-standard-library orchestration of the **real compiled C service**.
 
 **The offline separation harness assumes filename-collision handling and crash recovery; it does not test them.** Automatic crash reconciliation remains unimplemented. Version 0.2 adds explicit operator disposition instead: an unresolved startup tail is quarantined in FAULT while the host control endpoint remains available. `ABORT CLOSE` retains the raw range, writes an ABORTED action and leaves that virtual printer HELD. The operator must explicitly RESUME at a quiet, known next-record boundary. This is not automatic recovery or power-loss acceptance. No working SIM990 configuration, native LPDSR, alpha executable or guest media is changed.
+
+## Read-only single-printer native sidecar
+
+`lpnative` follows an explicitly selected existing regular printer file read-only,
+retains exact observed native bytes in a separate session archive, and feeds
+normalized CR/LF/FF records to LP01. It changes no SIM990 attachment or guest code.
+Use `lpnative finish --quiet` for ordered host snapshots while it owns LP01;
+EOF and native six-FF sequences never automatically end a report. Read
+[deployment/NATIVE.md](deployment/NATIVE.md) before use, especially the one-producer,
+append-only source and no-direct-TUI-RIP constraints. Synthetic strict/UBSan checks
+pass; a live alpha source filename and integration trial are still required.
 
 ## Local deployment package
 
@@ -88,7 +99,7 @@ A normal record decodes to its payload plus LF. A VT record decodes to FF, its p
 
 Payload may contain NUL, high bytes, CR and FF; LF is the record delimiter. All 256 values occur in valid test streams because LF is present as framing. This is not unrestricted binary payload framing: literal payload LF must be represented as a new record, or a future escaped/length-delimited profile must be specified. Records are bounded to 1 MiB including the leading control and excluding LF. Wider-than-132 records are preserved, not silently truncated. Physical print width is a renderer policy, not a transport truncation rule.
 
-**Raw preservation** means exact capture of this augmented wire stream. It is not byte equality with the original guest output before a future SIM990 adapter adds/translates control. No such adapter is supplied here.
+**Raw preservation** means exact capture of this augmented wire stream. It is not byte equality with the original guest output before a future SIM990 adapter adds/translates control. The optional `lpnative` regular-file sidecar now supplies the explicitly documented native-to-v1 derived view and retains its original observed native stream separately; see `deployment/NATIVE.md`.
 
 For a synthetic ASCII example only, a shell can send:
 
@@ -225,9 +236,9 @@ The service uses checked write loops, targeted regular-file fsync and directory 
 
 **Assumed and NOT TESTED by the separation harness:** filename-collision handling and crash recovery. Exclusive hard-link publication and bounded generated-name retries exist; no collision test is included. Automatic crash reconciliation remains unimplemented. An unresolved startup tail is quarantined with operator controls available; explicit ABORT CLOSE supplies a human disposition, not automatic replay or exactly-once recovery. Direct live-command checks do not establish crash-tail restart, interrupted-action durability or publication reconciliation.
 
-Also deferred: SIM990 multi-device patch; native CRU/IRQ changes; LPDSR report-end patch; native-to-v1 encoding adapter; guest job metadata hook; BOJ/CONT protocol; automatic prt1403 PDF rendering; accounting; arbitrary ASA/FCB/channel support; structured CSV/TSV; production quota/backpressure policy and a public daemon installer. The ncurses control path has a finite socket timeout and is not a real-time UI.
+Also deferred: SIM990 multi-device patch; native CRU/IRQ changes; LPDSR report-end patch; guest-aware automatic EOJ fencing (the read-only regular-file native-to-v1 sidecar now exists); guest job metadata hook; BOJ/CONT protocol; automatic prt1403 PDF rendering; accounting; arbitrary ASA/FCB/channel support; structured CSV/TSV; production quota/backpressure policy and a public daemon installer. The ncurses control path has a finite socket timeout and is not a real-time UI.
 
-This prototype is for isolated offline evaluation. It is not authorized to relax the accepted SIM990 regular-file startup guards or replace current printer output with a FIFO. Complete the next integration review before any native trial.
+Do not relax the accepted SIM990 regular-file startup guards or replace current printer output with a FIFO. The optional sidecar leaves that regular-file attachment intact and reads only; a live trial still requires the actual source filename, explicit starting boundary and cooperative producer contract in `deployment/NATIVE.md`. No source or live configuration is changed by installation.
 
 ## 8. prt1403 and attribution
 

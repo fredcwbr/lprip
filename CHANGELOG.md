@@ -2,6 +2,8 @@
 
 ## 0.2.0-operator — December 15, 2026
 
+- Add separate C `lpnative` 0.1.0 regular-file sidecar: read-only existing source, exact native archive/prefix hashes, bounded CR/LF/FF normalization, v1 intent journal, status/stop and byte-fenced `finish --quiet` host snapshots. No native EOF/FF job inference, source writes, guest/attachment change, automatic reconnect/replay or recovery. Add guarded launcher/incremental update from 99ed379; strict/UBSan: 17 normalization fixtures at 90 split placements + two bound/sink checks and nine real-service synthetic-source integrations pass, alongside original30+4+4. See deployment/NATIVE.md for append-only/exclusive-producer/operator constraints and live-acceptance limits.
+
 - Correct deployment filesystem placement after alpha's unchanged-binary tmpfs comparison passed all 38 core checks: use the approved private tmspool/spoolripper runtime and .test-tmp, not synchronous coSci. Add an actual kernel-FD mount guard (expected mount/source/type, writable/non-sync policy, private owned directory), guarded launcher, 14 deployment checks and local-bundle fast-forward updater. No C/parser/test timeout change, state migration, old-root removal, remount or existing LP01 modification.
 
 - Add a local Git-bundle restoration/build helper and deployment guide for the selected persistent workspace and separate projectPurge tree; no runtime behavior change, source reset, automatic purge, SIM990 configuration or service autostart.

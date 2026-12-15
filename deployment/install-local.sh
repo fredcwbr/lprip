@@ -54,7 +54,7 @@ for i, root in enumerate(roots):
             raise SystemExit('Source, expendable and runtime roots must be separate/non-nested')
 if len(str(runtime / '.run/AAAAAAAAAAAAAAAA.sock').encode()) > 107:
     raise SystemExit('Runtime root too long for maximum-length printer IDs')
-if len(str(test_tmp / 'lprip-12345678/.run/LP01.sock').encode()) > 107:
+if len(str(test_tmp / 'lprip-12345678/.run/native-LP01.sock').encode()) > 107:
     raise SystemExit('Test fixture path too long for Unix control sockets')
 PY
 if (( rebuild )); then
@@ -126,7 +126,7 @@ if not hasattr(fpdf.FPDF, 'polygon'):
 print('Renderer dependencies:', fpdf.__version__, fontTools.__version__, PIL.__version__, pypdf.__version__)
 PY
 python3 -m unittest discover -s "$workspace/lprip/deployment" -p test_runtime_guard.py -v
-make -C "$workspace/lprip" test test-operator BUILD="$scratch/build/lprip"
+make -C "$workspace/lprip" test test-operator test-native BUILD="$scratch/build/lprip"
 make -C "$workspace/prt1403" -f Makefile.sim990 test BUILD="$scratch/build/prt1403" PYTHON="$python"
 
 if [[ ! -e "$workspace/config.env" && ! -L "$workspace/config.env" ]]; then
@@ -162,7 +162,22 @@ if [[ ! -e "$workspace/config.env" && ! -L "$workspace/config.env" ]]; then
     } > "$workspace/bin/sim990_1403_filter"
     chmod 700 "$workspace/bin/lprip" "$workspace/bin/prt1403" "$workspace/bin/sim990_1403_filter"
 fi
+# Add the new guarded sidecar launcher without replacing existing launchers/config.
+if [[ ! -e "$workspace/bin/lpnative" && ! -L "$workspace/bin/lpnative" ]]; then
+    {
+        printf '#!/usr/bin/env bash\n# spoolripper guarded native launcher v1\nset -euo pipefail\nset -a\nsource %q\nset +a\n' "$workspace/config.env"
+        printf '%s\n' 'for arg in "$@"; do' \
+          '  case "$arg" in --root|--root=*) echo "Use the guarded config root; wrapper --root overrides are refused" >&2; exit 2;; esac' 'done'
+        printf 'python3 %q --runtime "$LPRIP_ROOT" --mountpoint "$SPOOLRIPPER_RUNTIME_MOUNT" --source "$SPOOLRIPPER_RUNTIME_SOURCE" --fstype "$SPOOLRIPPER_RUNTIME_FSTYPE" >/dev/null\n' \
+          "$workspace/lprip/deployment/runtime_guard.py"
+        printf 'exec %q "$@"\n' "$scratch/build/lprip/lpnative"
+    } > "$workspace/bin/lpnative"
+    chmod 700 "$workspace/bin/lpnative"
+else
+    [[ ! -L "$workspace/bin/lpnative" ]] && grep -q '^# spoolripper guarded native launcher v1$' "$workspace/bin/lpnative" || fail 'existing native launcher unrecognized; not overwritten'
+fi
 printf '\nREADY: checks passed. No persistent service started.\n'
+printf 'Native sidecar guide: %s/lprip/deployment/NATIVE.md (source filename is required; not auto-attached)\n' "$workspace"
 printf 'Source/config: %s\nBuild/download: %s\nRETAINED runtime: %s\nDisposable fixtures: %s\n' "$workspace" "$scratch" "$runtime" "$test_tmp"
 printf 'Start collector: %q serve\nSeparate terminal: %q tui\n' "$workspace/bin/lprip" "$workspace/bin/lprip"
 printf 'Old workspace/spool and all accepted LP01 files were left untouched. No data migration performed.\n'

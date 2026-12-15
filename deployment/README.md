@@ -1,4 +1,6 @@
-# Guarded local spoolripper deployment — filesystem correction
+# Guarded local spoolripper deployment
+
+**Native sidecar addition:** for the latest package `spoolripper-native-sidecar-20261215.zip`, read [NATIVE.md](NATIVE.md). Its updater supports the accepted 99ed379 installation, adds a guarded `lpnative` launcher without replacing configuration, and runs `test-native` in addition to the checks below. The filesystem correction remains unchanged; the earlier fsfix package/instructions below are historical. Live native-source connection still requires your exact regular-file path and starting boundary.
 
 **Frederico Carlos Wilhelms · December 15, 2026**
 
