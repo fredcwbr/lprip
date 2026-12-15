@@ -17,6 +17,15 @@ This directory is the single Git project for the new independent accessory. It c
 
 **The offline separation harness assumes filename-collision handling and crash recovery; it does not test them.** Automatic crash reconciliation remains unimplemented. Version 0.2 adds explicit operator disposition instead: an unresolved startup tail is quarantined in FAULT while the host control endpoint remains available. `ABORT CLOSE` retains the raw range, writes an ABORTED action and leaves that virtual printer HELD. The operator must explicitly RESUME at a quiet, known next-record boundary. This is not automatic recovery or power-loss acceptance. No working SIM990 configuration, native LPDSR, alpha executable or guest media is changed.
 
+## Local deployment package
+
+For Frederico's selected `/home/fred/co-scientist-outputs/spoolripper` workspace and
+`/home/fred/co-scientist-outputs/projectPurge/spoolripper` expendable tree, see
+[deployment/README.md](deployment/README.md). The one-ZIP delivery restores both
+Git histories, builds/tests locally and supplies launchers. It neither configures
+SIM990 nor starts a permanent service. Retained spool evidence stays outside the
+expendable tree.
+
 ## 1. Build and run the offline checks
 
 Requirements: Linux/POSIX development environment, a C11 compiler, make, ncurses development headers/library and OpenSSL libcrypto development headers/library. Python 3 is used only to drive integration checks; production parsing, collection, naming and UI are C. No C++ or Python service is introduced.

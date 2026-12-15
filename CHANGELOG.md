@@ -2,6 +2,8 @@
 
 ## 0.2.0-operator — December 15, 2026
 
+- Add a local Git-bundle restoration/build helper and deployment guide for the selected persistent workspace and separate projectPurge tree; no runtime behavior change, source reset, automatic purge, SIM990 configuration or service autostart.
+
 - Add explicit host-side `ABORT CLOSE [reason]`: retain the unresolved wire range and unverified decoded prefix in an ABORTED action, with hashes, owner UID, time and fault context; advance the closed checkpoint without erasing the journal.
 - Keep an unresolved startup tail quarantined but inquiry-capable instead of terminating the worker. No automatic journal replay or reconciliation is introduced; startup-tail/crash behavior remains outside the harnesses' tested scope.
 - Persist HOLD after abort. Require explicit RESUME with no unresolved/queued input; bounded abort draining retains old queued bytes without pretending they start a new job.
