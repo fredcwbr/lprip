@@ -1,6 +1,6 @@
 # lprip — standalone C multi-LP spooler prototype
 
-**Version 0.1.0-offline · December 15, 2026**
+**Version 0.2.0-operator · December 15, 2026**
 
 Project author/direction: **Frederico Carlos Wilhelms**. Implementation and documentation assistance: **Academia Co-scientist / Academia.edu, GPT-6.1 Sol**, remote headless Linux.
 
@@ -15,7 +15,7 @@ This directory is the single Git project for the new independent accessory. It c
 - Separate raw, decoded and header/body/trailer print-view artifacts with SHA-256 manifests.
 - C parser tests and Python-standard-library orchestration of the **real compiled C service**.
 
-**The offline harness assumes filename-collision handling and crash recovery; it does not test them.** The prototype has exclusive/no-replace publication and retains raw state, but **automatic crash reconciliation is not implemented**. A journal tail beyond the last recorded boundary causes a fail-closed `RECOVERY_REQUIRED` startup refusal. This is not production recovery acceptance. No working SIM990 configuration, native LPDSR, alpha executable or guest media is changed by this release.
+**The offline separation harness assumes filename-collision handling and crash recovery; it does not test them.** Automatic crash reconciliation remains unimplemented. Version 0.2 adds explicit operator disposition instead: an unresolved startup tail is quarantined in FAULT while the host control endpoint remains available. `ABORT CLOSE` retains the raw range, writes an ABORTED action and leaves that virtual printer HELD. The operator must explicitly RESUME at a quiet, known next-record boundary. This is not automatic recovery or power-loss acceptance. No working SIM990 configuration, native LPDSR, alpha executable or guest media is changed.
 
 ## 1. Build and run the offline checks
 
@@ -34,7 +34,7 @@ To keep generated binaries outside the project:
 make test BUILD=/tmp/lprip-build
 ```
 
-`make test` currently runs **30 C parser scenarios and four process/FIFO integration tests**. It does not run collision tests, crash injection or recovery tests. No results below imply those assumed facilities were verified. No throughput benchmark is included.
+`make test` runs **30 C parser scenarios and four process/FIFO integration tests**. The separate `make test-operator` target adds **four live operator-command checks**, without restart-tail fixtures, crashes, reconciliation or collision scenarios. These exercise host abort/hold/resume, finish/complete aliases and history/inquiry. Neither target establishes production recovery. No throughput benchmark is included.
 
 ## 2. Start an isolated service
 
@@ -53,7 +53,7 @@ build/lprip status --root /tmp/my-lprip-demo --printer LP01
 build/lprip tui --root /tmp/my-lprip-demo --printers LP01,LP02
 ```
 
-In the ncurses UI: **j/k** select a printer, **r** RIP using defaults, **n** prompt for filename/template and relative directory, **q** exit the UI. Exiting the UI does not stop collection. Ctrl-C in the service terminal requests an orderly supervisor/worker shutdown.
+In the ncurses UI: **j/k** select a printer, **r** finish/RIP using defaults, **n** prompt for filename/template and relative directory, **a** ABORT CLOSE (requires typing that confirmation, then a reason), **u** RESUME, **h** paged history, **i** job/current-state inquiry, **q** exit. Inquiry viewers use j/k to scroll and q to return. Exiting the UI does not stop collection. Ctrl-C in the service terminal requests orderly supervisor/worker shutdown.
 
 Linux Unix-domain socket pathnames are limited: `<absolute-root>/.run/<printer>.sock` must fit in 107 bytes. Do not run the service using this long documentation-folder path as its runtime root. The tests automatically use private short-lived roots under `/tmp`.
 
@@ -97,6 +97,77 @@ Bare RIP uses defaults. `-` selects the default filename while overriding the di
 
 Explicit names and directories are sent as data, without shell evaluation inside lprip. Only relative destination directories beneath the root are supported. ASCII safe-name restrictions apply to directory components and expanded basenames. Absolute overrides, arbitrary metadata expressions and names containing spaces are not supported in v0.1. The description may contain spaces.
 
+## 4a. Host spool control: operator disposition
+
+These commands act on the selected **host virtual printer**, not on a SIM990 job-control interface:
+
+```sh
+build/lprip ABORT CLOSE --root /tmp/my-lprip-demo --printer LP01 'operator will regenerate the listing manually'
+build/lprip list --root /tmp/my-lprip-demo --printer LP01
+build/lprip inquire --root /tmp/my-lprip-demo --printer LP01 JOB-TOKEN
+build/lprip resume --root /tmp/my-lprip-demo --printer LP01
+build/lprip finish --root /tmp/my-lprip-demo --printer LP01
+build/lprip complete --root /tmp/my-lprip-demo --printer LP01
+```
+
+Replace JOB-TOKEN with a returned `abort-<32 hex>` or `report-<32 hex>` identifier.
+`inquire` without a token returns current LP state. `list [AFTER-JOB-TOKEN]` returns
+up to 32 entries in lexical token order, **not chronological order**, plus a `next`
+cursor; repeat using that cursor. Inspect manifest sequence/time for chronology.
+History includes retained partial transaction/action intents as well as closed
+jobs. `ready_present` means file presence only, not validated publication or crash
+reconciliation. Inquiry includes checkpoint/published offsets; inspect READY,
+manifest, ranges/hashes and actual artifacts before deciding to regenerate output.
+Very large/unavailable manifests return an explicit error rather than truncation.
+
+`finish` and `complete` are aliases for ordinary RIP: they seal already parsed,
+complete records as a **host snapshot**, with application exit still unknown.
+They do not force malformed/incomplete data into a supposedly successful listing.
+An already sealed job remains immutable; ABORT CLOSE addresses the currently
+unresolved range, not retrospective deletion of earlier reports.
+
+### ABORT CLOSE
+
+1. Persist HOLD for this virtual printer; stop normal parsing.
+2. Drain at most 1 MiB of currently queued FIFO input into the raw journal, without
+   interpreting it. If input is still arriving, return INPUT_BUSY_RAW_RETAINED and
+   remain HELD. Quiesce the producer and explicitly retry; no journal byte is erased.
+3. Retain the unresolved range in `.spool/<LP>/actions/<ID>/wire`, with a separately
+   labeled unverified decoded `body-prefix`, SHA-256 values, reason (up to 512 bytes),
+   owner UID, host time and preexisting fault in `action.json`. This is an abort
+   record, **not** a normal report/print view.
+4. Advance the host closed-through checkpoint, reset the parser at that exact raw
+   offset, write the action's READY last and stay HELD. The last normally published
+   offset is retained separately.
+
+Raw journals, existing reports and partial artifacts are never deleted by this
+command. A zero-byte close is permitted and recorded as an administrative action.
+Partial-publication artifacts are not undone: manual reconciliation/reprinting
+can otherwise duplicate already visible output. Multi-file state updates are not
+one atomic transaction, and interrupted operator actions still require inquiry.
+A control timeout is ambiguous: inquire/list before retrying rather than assuming
+the operation failed.
+
+### RESUME and guest separation
+
+RESUME refuses unresolved data, a fault, a partial parser record or queued FIFO
+input. After successful ABORT CLOSE, quiesce the old producer and establish the
+next valid record boundary before resuming. If old queued bytes remain, another
+explicit ABORT CLOSE can retain/close them before RESUME. HOLD is persisted.
+A continuously active producer cannot be assigned a safe new-job boundary by
+this command; operator coordination is required.
+
+No guest status, native completion acknowledgment or automatic reprint is sent
+to SIM990. If the guest has already finished normally, aborting its host spool
+copy does not retroactively change that guest result. The user may manually
+regenerate it on SIM990. Unreceived bytes and FIFO backpressure mean the host
+cannot universally certify that an arbitrary producer already finished.
+
+On startup, `journal size > closed checkpoint` now starts an inquiry-capable,
+quarantined LP rather than terminating its worker; no replay occurs. A checkpoint
+beyond the journal or unreadable/corrupt state still needs manual investigation.
+This startup-tail branch is **not crash/recovery-tested by these harnesses**.
+
 ## 5. Implemented environment settings
 
 Global `LPRIP_<KEY>` and per-printer `LPRIP_LP01_<KEY>` settings are read by each worker. Per-printer values win. These keys are implemented:
@@ -139,7 +210,7 @@ The service uses checked write loops, targeted regular-file fsync and directory 
 
 ## 7. Explicit assumptions and limits
 
-**Assumed and NOT TESTED by the separation harness:** filename-collision handling and crash recovery. Exclusive hard-link publication prevents overwriting an existing destination in the implementation, and generated names have bounded retries; no collision test is included. Crash recovery/reconciliation remains a service obligation outside this harness, **not an implemented automatic feature**. A noncommitted journal tail stops restart pending operator/developer resolution. Do not claim exactly-once recovery from this prototype.
+**Assumed and NOT TESTED by the separation harness:** filename-collision handling and crash recovery. Exclusive hard-link publication and bounded generated-name retries exist; no collision test is included. Automatic crash reconciliation remains unimplemented. An unresolved startup tail is quarantined with operator controls available; explicit ABORT CLOSE supplies a human disposition, not automatic replay or exactly-once recovery. Direct live-command checks do not establish crash-tail restart, interrupted-action durability or publication reconciliation.
 
 Also deferred: SIM990 multi-device patch; native CRU/IRQ changes; LPDSR report-end patch; native-to-v1 encoding adapter; guest job metadata hook; BOJ/CONT protocol; automatic prt1403 PDF rendering; accounting; arbitrary ASA/FCB/channel support; structured CSV/TSV; production quota/backpressure policy and a public daemon installer. The ncurses control path has a finite socket timeout and is not a real-time UI.
 

@@ -21,6 +21,8 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
+#include <dirent.h>
 #include <stdarg.h>
 #include <ctype.h>
 #include <time.h>
@@ -28,7 +30,7 @@
 #include <ncurses.h>
 #include <openssl/evp.h>
 
-#define VERSION "0.1.0-offline"
+#define VERSION "0.2.0-operator"
 #define MAXLP 16
 #define RECORD_LIMIT (1024u*1024u)
 static volatile sig_atomic_t stopping;
@@ -155,8 +157,8 @@ static int copy_range(int src,uint64_t start,uint64_t n,int dst,char hash[65]) {
 
 typedef struct {
     char id[17],root[PATH_MAX],epoch[33],started[32];
-    int rootfd,runfd,spoolfd,journal,body,listener,fifo,lockfd;
-    uint64_t captured,start,sequence,published,reports;
+    int rootfd,runfd,spoolfd,journal,body,listener,fifo,lockfd,held;
+    uint64_t captured,start,sequence,published,reports,aborts;
     lp_parser parser;
     char fault[160],receipt[8192];
 } worker;
@@ -264,7 +266,7 @@ static int seal(worker *w,uint64_t end,const char *requested,const char *directo
     }
     char qname[600],qdir[PATH_MAX*6+3],qdesc[1600];
     if(json_string(qname,sizeof qname,name)||json_string(qdir,sizeof qdir,relative)||json_string(qdesc,sizeof qdesc,description))bad=1;
-    if(!bad&&dprintf(fds[6],"{\"schema\":\"lprip/1\",\"transaction\":\"%s\",\"printer\":\"%s\",\"epoch\":\"%s\",\"sequence\":%" PRIu64 ",\"filename\":%s,\"directory\":%s,\"description\":%s,\"format\":\"%s\",\"boundary\":\"%s\",\"application_exit\":null,\"wire_start\":%" PRIu64 ",\"wire_end\":%" PRIu64 ",\"wire_bytes\":%" PRIu64 ",\"body_bytes\":%jd,\"wire_sha256\":\"%s\",\"body_sha256\":\"%s\",\"report_sha256\":\"%s\",\"host_start\":\"%s\",\"host_seal\":\"%s\",\"implementation\":\"%s\"}\n",tx,w->id,w->epoch,seq,qname,qdir,qdesc,mode,boundary,w->start,end,end-w->start,(intmax_t)body_size,wire_hash,body_hash,report_hash,w->started,ended,VERSION)<0)bad=1;
+    if(!bad&&dprintf(fds[6],"{\"schema\":\"lprip/1\",\"transaction\":\"%s\",\"printer\":\"%s\",\"epoch\":\"%s\",\"sequence\":%" PRIu64 ",\"filename\":%s,\"directory\":%s,\"description\":%s,\"format\":\"%s\",\"boundary\":\"%s\",\"host_state\":\"SEALED\",\"application_exit\":null,\"wire_start\":%" PRIu64 ",\"wire_end\":%" PRIu64 ",\"wire_bytes\":%" PRIu64 ",\"body_bytes\":%jd,\"wire_sha256\":\"%s\",\"body_sha256\":\"%s\",\"report_sha256\":\"%s\",\"host_start\":\"%s\",\"host_seal\":\"%s\",\"implementation\":\"%s\"}\n",tx,w->id,w->epoch,seq,qname,qdir,qdesc,mode,boundary,w->start,end,end-w->start,(intmax_t)body_size,wire_hash,body_hash,report_hash,w->started,ended,VERSION)<0)bad=1;
     if(!bad&&dprintf(fds[7],"%s\n",tx)<0)bad=1;
     for(size_t i=0;i<8;i++)if(fds[i]>=0&&fsync(fds[i]))bad=1;
     if(!bad&&fsync(transaction))bad=1;
@@ -273,7 +275,7 @@ static int seal(worker *w,uint64_t end,const char *requested,const char *directo
     for(size_t i=0;i<8&&!bad;i++){
         char public_name[256];if(format(public_name,sizeof public_name,"%s%s",name,suffixes[i])||linkat(transaction,artifacts[i],destination,public_name,0))bad=1;
     }
-    if(!bad&&(fsync(destination)||number_save(w->spoolfd,"boundary",end)))bad=1;
+    if(!bad&&(fsync(destination)||number_save(w->spoolfd,"boundary",end)||number_save(w->spoolfd,"last-published",end)))bad=1;
     for(size_t i=0;i<8;i++)if(fds[i]>=0&&close(fds[i]))bad=1;
     close(transaction);close(destination);
     if(bad)return -1;
@@ -289,9 +291,149 @@ static int record_cb(void *ctx,unsigned char cc,const unsigned char *data,size_t
     return write_all(w->body,data,n)||write_all(w->body,"\n",1)?-1:0;
 }
 static int end_cb(void *ctx,uint64_t end) {return seal(ctx,end,NULL,NULL,1);}
+/* Operator control is deliberately separate from automatic reconciliation.
+ * ABORT CLOSE retains raw evidence, records an explicit disposition and HOLDS
+ * the virtual printer. It never sends a guest completion/error indication. */
+static int input_pending(worker *w) {
+    struct pollfd p={.fd=w->fifo,.events=POLLIN};
+    int r;do{r=poll(&p,1,0);}while(r<0&&errno==EINTR);
+    if(r<0)return -1;
+    return (p.revents&POLLIN)?1:0;
+}
+static int abort_close(worker *w,const char *reason) {
+    if(!reason||!*reason)reason="operator request";
+    if(strlen(reason)>512){errno=EINVAL;return -1;}
+    w->held=1;
+    if(number_save(w->spoolfd,"held",1))return -1;
+    /* Bounded drain, without parsing: close queued output as aborted too.
+     * An active producer must first be made quiescent by the operator. */
+    size_t drained=0;
+    while(drained<RECORD_LIMIT){
+        unsigned char b[65536];ssize_t got=read(w->fifo,b,sizeof b);
+        if(got<0&&errno==EINTR)continue;
+        if(got<0&&errno==EAGAIN)break;
+        if(got<0)return -1;
+        if(!got)break;
+        if(write_all(w->journal,b,(size_t)got))return -1;
+        drained+=(size_t)got;
+    }
+    off_t end=lseek(w->journal,0,SEEK_END);
+    if(end<0||(uint64_t)end<w->start){errno=EIO;return -1;}
+    w->captured=(uint64_t)end;
+    if(fsync(w->journal))return -1;
+    int pending=input_pending(w);
+    if(pending<0)return -1;
+    if(pending){strcpy(w->receipt,"{\"status\":\"ERROR\",\"error\":\"INPUT_BUSY_RAW_RETAINED\",\"state\":\"HELD\"}\n");return 1;}
+    if(w->sequence==UINT64_MAX){errno=EOVERFLOW;return -1;}
+    uint64_t seq=w->sequence++;
+    if(number_save(w->spoolfd,"next-sequence",w->sequence)||number_save(w->spoolfd,"last-published",w->published))return -1;
+    char job[33],path[80],stamp[32];
+    if(identifier(job)||format(path,sizeof path,"actions/%s",job))return -1;
+    int dir=tree(w->spoolfd,path);if(dir<0)return -1;
+    int wire=-1,body=-1,manifest=-1,ready=-1,bad=0;
+    char wirehash[65],bodyhash[65],qreason[3075],qfault[1024];
+    off_t body_size=lseek(w->body,0,SEEK_END);
+    if(body_size<0||json_string(qreason,sizeof qreason,reason)||json_string(qfault,sizeof qfault,w->fault))bad=1;
+    if(!bad&&(wire=new_file(dir,"wire"))<0)bad=1;
+    if(!bad&&(body=new_file(dir,"body-prefix"))<0)bad=1;
+    if(!bad&&(manifest=new_file(dir,"action.json"))<0)bad=1;
+    if(!bad&&(copy_range(w->journal,w->start,w->captured-w->start,wire,wirehash)||copy_range(w->body,0,(uint64_t)body_size,body,bodyhash)))bad=1;
+    utc(stamp,sizeof stamp,"%Y-%m-%dT%H:%M:%SZ");
+    if(!bad&&dprintf(manifest,"{\"schema\":\"lprip/operator-action/1\",\"job\":\"%s\",\"printer\":\"%s\",\"sequence\":%" PRIu64 ",\"host_state\":\"ABORTED\",\"operation\":\"ABORT CLOSE\",\"reason\":%s,\"operator_uid\":%ju,\"host_closed\":\"%s\",\"wire_start\":%" PRIu64 ",\"wire_end\":%" PRIu64 ",\"wire_bytes\":%" PRIu64 ",\"wire_sha256\":\"%s\",\"derived_prefix_bytes\":%jd,\"derived_prefix_sha256\":\"%s\",\"derived_prefix_verified_complete\":false,\"fault_before\":%s,\"application_exit\":null,\"guest_status_changed\":false,\"implementation\":\"%s\"}\n",job,w->id,seq,qreason,(uintmax_t)getuid(),stamp,w->start,w->captured,w->captured-w->start,wirehash,(intmax_t)body_size,bodyhash,qfault,VERSION)<0)bad=1;
+    if(!bad&&(fsync(manifest)||fsync(dir)||number_save(w->spoolfd,"boundary",w->captured)))bad=1;
+    if(!bad){
+        w->start=w->captured;w->started[0]=0;
+        lp_parser_destroy(&w->parser);
+        lp_parser_init(&w->parser,RECORD_LIMIT,w->start,record_cb,end_cb,w);
+        if(ftruncate(w->body,0)||lseek(w->body,0,SEEK_SET)<0)bad=1;
+    }
+    if(!bad&&(ready=new_file(dir,"READY"))<0)bad=1;
+    if(!bad&&(dprintf(ready,"%s\n",job)<0||fsync(ready)||fsync(dir)))bad=1;
+    int files[]={wire,body,manifest,ready};
+    for(size_t i=0;i<sizeof files/sizeof *files;i++)if(files[i]>=0&&close(files[i]))bad=1;
+    close(dir);
+    if(bad)return -1;
+    w->fault[0]=0;w->aborts++;
+    return format(w->receipt,sizeof w->receipt,"{\"status\":\"ABORTED\",\"state\":\"HELD\",\"printer\":\"%s\",\"job\":\"abort-%s\",\"closed_through\":%" PRIu64 ",\"guest_status_changed\":false}\n",w->id,job,w->start);
+}
+static int job_token(const char *token,const char **directory,const char **file) {
+    const char *id;
+    if(!strncmp(token,"report-",7)){*directory="transactions";*file="manifest.json";id=token+7;}
+    else if(!strncmp(token,"abort-",6)){*directory="actions";*file="action.json";id=token+6;}
+    else return 0;
+    if(strlen(id)!=32)return 0;
+    for(size_t i=0;i<32;i++)if(!((id[i]>='0'&&id[i]<='9')||(id[i]>='a'&&id[i]<='f')))return 0;
+    return 1;
+}
+static int job_open(worker *w,const char *token) {
+    const char *directory,*file;
+    if(!job_token(token,&directory,&file)){errno=EINVAL;return -1;}
+    (void)file;const char *id=strchr(token,'-')+1;
+    /* Read only: inquiry must not create a missing job. */
+    int parent=openat(w->spoolfd,directory,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    if(parent<0)return -1;
+    int dir=openat(parent,id,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);close(parent);return dir;
+}
+static void inquire_job(worker *w,const char *token,char *out,size_t cap) {
+    const char *directory,*file;
+    if(!job_token(token,&directory,&file)){snprintf(out,cap,"{\"status\":\"ERROR\",\"error\":\"BAD_JOB_TOKEN\"}\n");return;}
+    int dir=job_open(w,token);
+    if(dir<0){snprintf(out,cap,"{\"status\":\"ERROR\",\"error\":\"JOB_NOT_FOUND\"}\n");return;}
+    int f=openat(dir,file,O_RDONLY|O_NOFOLLOW|O_CLOEXEC);struct stat st;
+    char contents[8192];size_t length=0;int bad=0;
+    if(f<0)bad=1;
+    else if(fstat(f,&st)||!S_ISREG(st.st_mode)||st.st_size<1||(uint64_t)st.st_size>sizeof contents-512||(uint64_t)st.st_size>cap-512)bad=1;
+    else while(length<(size_t)st.st_size){
+        ssize_t got=read(f,contents+length,(size_t)st.st_size-length);
+        if(got<0&&errno==EINTR)continue;
+        if(got<=0){bad=1;break;}length+=(size_t)got;
+    }
+    if(f>=0)close(f);
+    int present=!fstatat(dir,"READY",&st,AT_SYMLINK_NOFOLLOW)&&S_ISREG(st.st_mode);
+    close(dir);
+    if(bad||memchr(contents,0,length)){snprintf(out,cap,"{\"status\":\"ERROR\",\"error\":\"MANIFEST_UNAVAILABLE_OR_TOO_LARGE\"}\n");return;}
+    contents[length]=0;
+    if(format(out,cap,"{\"status\":\"JOB\",\"job\":\"%s\",\"ready_present\":%s,\"closed_through\":%" PRIu64 ",\"published_through\":%" PRIu64 ",\"manifest\":%s}\n",token,present?"true":"false",w->start,w->published,contents))snprintf(out,cap,"{\"status\":\"ERROR\",\"error\":\"REPLY_TOO_LARGE\"}\n");
+}
+static void list_jobs(worker *w,const char *after,char *out,size_t cap) {
+    const char *unused_dir,*unused_file;
+    if(*after&&!job_token(after,&unused_dir,&unused_file)){snprintf(out,cap,"{\"status\":\"ERROR\",\"error\":\"BAD_CURSOR\"}\n");return;}
+    char jobs[32][40];size_t count=0;int more=0,bad=0;
+    const char *names[]={"actions","transactions"},*prefix[]={"abort","report"};
+    for(size_t kind=0;kind<2;kind++){
+        int fd=openat(w->spoolfd,names[kind],O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+        if(fd<0){if(errno!=ENOENT)bad=1;continue;}
+        DIR *dir=fdopendir(fd);if(!dir){close(fd);bad=1;continue;}
+        struct dirent *entry;
+        while((entry=readdir(dir))){
+            if(strlen(entry->d_name)!=32)continue;
+            char token[40];if(format(token,sizeof token,"%s-%s",prefix[kind],entry->d_name))continue;
+            if(!job_token(token,&unused_dir,&unused_file)||strcmp(token,after)<=0)continue;
+            struct stat st;if(fstatat(fd,entry->d_name,&st,AT_SYMLINK_NOFOLLOW)||!S_ISDIR(st.st_mode))continue;
+            size_t at=0;while(at<count&&strcmp(jobs[at],token)<0)at++;
+            if(count==32){more=1;if(at==32)continue;}
+            else count++;
+            for(size_t i=count-1;i>at;i--)strcpy(jobs[i],jobs[i-1]);
+            strcpy(jobs[at],token);
+        }closedir(dir);
+    }
+    if(bad){snprintf(out,cap,"{\"status\":\"ERROR\",\"error\":\"HISTORY_READ_FAILED\"}\n");return;}
+    size_t used=0;int n=snprintf(out,cap,"{\"status\":\"JOBS\",\"printer\":\"%s\",\"jobs\":[\n",w->id);
+    if(n<0||(size_t)n>=cap)return;
+    used=(size_t)n;
+    for(size_t i=0;i<count;i++){
+        int dir=job_open(w,jobs[i]);struct stat st;
+        int present=dir>=0&&!fstatat(dir,"READY",&st,AT_SYMLINK_NOFOLLOW)&&S_ISREG(st.st_mode);
+        if(dir>=0)close(dir);
+        n=snprintf(out+used,cap-used,"%s{\"job\":\"%s\",\"ready_present\":%s}",i?",\n":"",jobs[i],present?"true":"false");
+        if(n<0||(size_t)n>=cap-used)return;
+        used+=(size_t)n;
+    }
+    snprintf(out+used,cap-used,"\n],\"next\":\"%s\",\"ordering\":\"job_token\"}\n",more&&count?jobs[count-1]:"");
+}
 static void status(worker *w,char *out,size_t n) {
     char fault[1024];json_string(fault,sizeof fault,w->fault);
-    snprintf(out,n,"{\"status\":\"%s\",\"printer\":\"%s\",\"captured\":%" PRIu64 ",\"parsed\":%" PRIu64 ",\"published\":%" PRIu64 ",\"partial_record_bytes\":%zu,\"reports_this_session\":%" PRIu64 ",\"fault\":%s}\n",*w->fault?"FAULT":"READY",w->id,w->captured,w->parser.offset,w->published,w->parser.length,w->reports,fault);
+    snprintf(out,n,"{\"status\":\"%s\",\"printer\":\"%s\",\"captured\":%" PRIu64 ",\"parsed\":%" PRIu64 ",\"published\":%" PRIu64 ",\"closed_through\":%" PRIu64 ",\"unresolved_wire_bytes\":%" PRIu64 ",\"held\":%s,\"input_pending\":%s,\"partial_record_bytes\":%zu,\"reports_this_session\":%" PRIu64 ",\"aborts_this_session\":%" PRIu64 ",\"fault\":%s}\n",*w->fault?"FAULT":w->held?"HELD":"READY",w->id,w->captured,w->parser.offset,w->published,w->start,w->captured-w->start,w->held?"true":"false",input_pending(w)>0?"true":"false",w->parser.length,w->reports,w->aborts,fault);
 }
 static void handle_client(worker *w,int fd) {
     char b[2048],reply[8192];size_t used=0;int complete=0;
@@ -305,14 +447,30 @@ static void handle_client(worker *w,int fd) {
     if(!complete||memchr(b,0,used)){strcpy(reply,"{\"status\":\"ERROR\",\"error\":\"BAD_REQUEST\"}\n");}
     else {
         *strchr(b,'\n')=0;
-        if(!strcmp(b,"STATUS"))status(w,reply,sizeof reply);
-        else if(!strncmp(b,"RIP",3)&&(b[3]==0||b[3]=='\t')){
-            char *name=NULL,*dir=NULL;if(b[3]){name=b+4;dir=strchr(name,'\t');if(dir)*dir++=0;}
+        char *args=strchr(b,'\t');if(args)*args++=0;
+        if(!strcmp(b,"STATUS")||(!strcmp(b,"INQUIRE")&&(!args||!*args)))status(w,reply,sizeof reply);
+        else if(!strcmp(b,"LIST"))list_jobs(w,args?args:"",reply,sizeof reply);
+        else if(!strcmp(b,"INQUIRE"))inquire_job(w,args,reply,sizeof reply);
+        else if(!strcmp(b,"ABORT CLOSE")){
+            if(args&&strlen(args)>512)strcpy(reply,"{\"status\":\"ERROR\",\"error\":\"REASON_TOO_LONG\"}\n");
+            else {
+                int r=abort_close(w,args);
+                if(r<0){snprintf(w->fault,sizeof w->fault,"abort close: %s",strerror(errno));strcpy(reply,"{\"status\":\"ERROR\",\"error\":\"ABORT_CLOSE_FAILED_RAW_RETAINED\",\"state\":\"HELD\"}\n");}
+                else strcpy(reply,w->receipt);
+            }
+        }else if(!strcmp(b,"RESUME")){
+            int pending=input_pending(w);
+            if(*w->fault||w->captured!=w->start||w->parser.length||w->parser.error)strcpy(reply,"{\"status\":\"ERROR\",\"error\":\"UNRESOLVED_JOB_ABORT_CLOSE_REQUIRED\"}\n");
+            else if(pending)strcpy(reply,"{\"status\":\"ERROR\",\"error\":\"INPUT_NOT_QUIET\"}\n");
+            else if(number_save(w->spoolfd,"held",0))strcpy(reply,"{\"status\":\"ERROR\",\"error\":\"RESUME_STATE_WRITE_FAILED\"}\n");
+            else {w->held=0;strcpy(reply,"{\"status\":\"READY\",\"guest_status_changed\":false}\n");}
+        }else if(!strcmp(b,"RIP")||!strcmp(b,"FINISH")||!strcmp(b,"COMPLETE")){
+            char *name=args,*dir=NULL;if(name){dir=strchr(name,'\t');if(dir)*dir++=0;}
             if(*w->fault)strcpy(reply,"{\"status\":\"ERROR\",\"error\":\"PRINTER_FAULT\"}\n");
+            else if(w->held)strcpy(reply,"{\"status\":\"ERROR\",\"error\":\"PRINTER_HELD\"}\n");
             else if(w->parser.length)strcpy(reply,"{\"status\":\"ERROR\",\"error\":\"INCOMPLETE_RECORD\"}\n");
             else if(seal(w,w->parser.offset,name,dir,0)){
-                /* A publication error can leave an intent/artifact set.
-                 * Stop this LP rather than claim it can safely continue. */
+                /* Publication errors can leave visible artifacts: retain them. */
                 snprintf(w->fault,sizeof w->fault,"publication: %s",strerror(errno));
                 strcpy(reply,"{\"status\":\"ERROR\",\"error\":\"PUBLICATION_STOPPED_RAW_RETAINED\"}\n");
             } else strcpy(reply,w->receipt);
@@ -330,9 +488,14 @@ static void worker_run(int rootfd,const char *root,const char *id) {
     if(w.lockfd<0||flock(w.lockfd,LOCK_EX|LOCK_NB))die("printer already owned");
     w.journal=openat(w.spoolfd,"journal.bin",O_RDWR|O_CREAT|O_APPEND|O_NOFOLLOW|O_CLOEXEC,0600);if(w.journal<0)die("journal open");
     off_t size=lseek(w.journal,0,SEEK_END);if(size<0||number_load(w.spoolfd,"boundary",0,&w.start)||number_load(w.spoolfd,"next-sequence",1,&w.sequence))die("persistent state");
-    if((uint64_t)size!=w.start){errno=EIO;die("%s: RECOVERY_REQUIRED: raw tail retained; automatic crash reconciliation is not implemented",id);}
-    w.captured=w.published=w.start;
-    w.body=openat(w.spoolfd,"active.body",O_RDWR|O_CREAT|O_TRUNC|O_NOFOLLOW|O_CLOEXEC,0600);if(w.body<0)die("derived body open");
+    if((uint64_t)size<w.start){errno=EIO;die("%s: checkpoint exceeds journal; manual investigation required",id);}
+    uint64_t held=0;
+    if(number_load(w.spoolfd,"held",0,&held)||held>1||number_load(w.spoolfd,"last-published",w.start,&w.published)||w.published>w.start)die("operator state");
+    w.held=(int)held;w.captured=(uint64_t)size;
+    if(w.captured!=w.start)strcpy(w.fault,"RECOVERY_REQUIRED: raw tail quarantined; operator ABORT CLOSE available");
+    int body_flags=O_RDWR|O_CREAT|O_NOFOLLOW|O_CLOEXEC;
+    if(!*w.fault)body_flags|=O_TRUNC;
+    w.body=openat(w.spoolfd,"active.body",body_flags,0600);if(w.body<0)die("derived body open");
     lp_parser_init(&w.parser,RECORD_LIMIT,w.start,record_cb,end_cb,&w);
     char endpoint[108],fifo_name[64];if(socket_path(endpoint,root,id))die("Unix socket path exceeds 107 bytes");
     snprintf(fifo_name,sizeof fifo_name,"%s.fifo",id);
@@ -346,7 +509,7 @@ static void worker_run(int rootfd,const char *root,const char *id) {
     else if(errno!=ENOENT)die("socket stat");
     if(bind(w.listener,(struct sockaddr *)&address,sizeof address)||listen(w.listener,8))die("control bind/listen");
     while(!stopping){
-        struct pollfd p[2]={{.fd=*w.fault?-1:w.fifo,.events=POLLIN},{.fd=w.listener,.events=POLLIN}};
+        struct pollfd p[2]={{.fd=(*w.fault||w.held)?-1:w.fifo,.events=POLLIN},{.fd=w.listener,.events=POLLIN}};
         int ready=poll(p,2,100);if(ready<0){if(errno==EINTR)continue;die("poll");}
         /* Capture one bounded chunk, then service control: no EOF job heuristic. */
         if(p[0].revents&POLLIN){unsigned char buffer[65536];ssize_t n=read(w.fifo,buffer,sizeof buffer);
@@ -382,12 +545,33 @@ static int ids_parse(const char *list,char ids[MAXLP][17]) {
         strcpy(ids[count++],s);
     }return count?count:-1;
 }
+static void tui_view(const char *text) {
+    size_t top=0,length=strlen(text);
+    for(;;){
+        int width=COLS>2?COLS-1:1,rows=LINES>4?LINES-3:1;
+        size_t starts[8193],ends[8193],lines=0,pos=0;
+        while(pos<length&&lines<8193){
+            starts[lines]=pos;size_t n=0;
+            while(pos<length&&text[pos]!='\n'&&n<(size_t)width){pos++;n++;}
+            ends[lines++]=pos;if(pos<length&&text[pos]=='\n')pos++;
+        }
+        if(top>=lines)top=lines?lines-1:0;
+        erase();mvprintw(0,0,"Host job inquiry | j/k scroll | q return");
+        for(int row=0;row<rows&&top+(size_t)row<lines;row++){
+            size_t at=top+(size_t)row;
+            mvaddnstr(row+2,0,text+starts[at],(int)(ends[at]-starts[at]));
+        }
+        refresh();int key=getch();if(key=='q'||key==27)break;
+        if((key=='j'||key==KEY_DOWN)&&top+1<lines)top++;
+        if((key=='k'||key==KEY_UP)&&top)top--;
+    }
+}
 static int tui(const char *root,char ids[MAXLP][17],int count) {
     if(!isatty(STDIN_FILENO)||!isatty(STDOUT_FILENO)){fprintf(stderr,"ncurses TUI requires a terminal\n");return 2;}
     if(!initscr())return 1;
     cbreak();noecho();keypad(stdscr,TRUE);timeout(250);
     int selected=0;char message[8192]="",reply[8192];
-    while(!stopping){erase();mvprintw(0,0,"lprip %s | j/k select | r RIP defaults | n RIP name/path | q exit",VERSION);
+    while(!stopping){erase();mvprintw(0,0,"lprip %s | j/k LP | r/n finish | a ABORT CLOSE | u resume | h history | i inquire | q exit",VERSION);
         for(int i=0;i<count;i++){
             if(request(root,ids[i],"STATUS\n",reply,sizeof reply))snprintf(reply,sizeof reply,"unavailable: %s",strerror(errno));
             char visible[8192];printable(visible,sizeof visible,reply);mvprintw(i+2,0,"%c %s %.*s",i==selected?'>':' ',ids[i],COLS>24?COLS-24:1,visible);
@@ -396,6 +580,24 @@ static int tui(const char *root,char ids[MAXLP][17],int count) {
         if(key=='q')break;
         if(key=='j'||key==KEY_DOWN)selected=(selected+1)%count;
         if(key=='k'||key==KEY_UP)selected=(selected+count-1)%count;
+        if(key=='a'||key=='u'||key=='h'||key=='i'){
+            char command[2048]="RESUME\n",value[513]="";int send=1;
+            if(key!='u'){
+                echo();timeout(-1);
+                const char *prompt=key=='a'?"Type ABORT CLOSE to confirm: ":key=='h'?"After job token (empty = first page): ":"Job token (empty = current status): ";
+                mvprintw(count+6,0,"%s",prompt);clrtoeol();getnstr(value,512);
+                if(key=='a'){
+                    if(strcmp(value,"ABORT CLOSE"))send=0;
+                    else {mvprintw(count+7,0,"Reason: ");clrtoeol();getnstr(value,512);snprintf(command,sizeof command,"ABORT CLOSE\t%s\n",value);}
+                }else snprintf(command,sizeof command,"%s\t%s\n",key=='h'?"LIST":"INQUIRE",value);
+                noecho();timeout(250);
+            }
+            if(send){
+                if(request(root,ids[selected],command,reply,sizeof reply))snprintf(message,sizeof message,"request failed: %s",strerror(errno));
+                else if(key=='h'||key=='i')tui_view(reply);
+                else printable(message,sizeof message,reply);
+            }else strcpy(message,"ABORT CLOSE canceled");
+        }
         if(key=='r'||key=='n'){
             char command[2048]="RIP\n";
             if(key=='n'){
@@ -409,7 +611,7 @@ static int tui(const char *root,char ids[MAXLP][17],int count) {
     }endwin();return 0;
 }
 static void usage(void) {
-    fprintf(stderr,"lprip " VERSION "\nUsage:\n  lprip serve --root DIR [--printers LP01,LP02]\n  lprip status --root DIR [--printer LP01]\n  lprip rip --root DIR [--printer LP01] [FILENAME [RELATIVE-DIRECTORY]]\n  lprip tui --root DIR [--printers LP01,LP02]\nRoot must be private (mode 0700); no SIM990 configuration is changed.\n");
+    fprintf(stderr,"lprip " VERSION "\nUsage:\n  lprip serve --root DIR [--printers LP01,LP02]\n  lprip status --root DIR [--printer LP01]\n  lprip rip|finish|complete --root DIR [--printer LP01] [FILENAME [RELATIVE-DIRECTORY]]\n  lprip ABORT CLOSE --root DIR [--printer LP01] [REASON]\n  lprip resume --root DIR [--printer LP01]\n  lprip list --root DIR [--printer LP01] [AFTER-JOB-TOKEN]\n  lprip inquire --root DIR [--printer LP01] [JOB-TOKEN]\n  lprip tui --root DIR [--printers LP01,LP02]\nRoot must be private (mode 0700); host controls do not change guest status.\n");
 }
 int main(int argc,char **argv) {
     umask(0077);signal(SIGPIPE,SIG_IGN);signal(SIGTERM,stop_signal);signal(SIGINT,stop_signal);
@@ -443,12 +645,18 @@ int main(int argc,char **argv) {
         for(int i=0;i<count;i++)if(children[i]>0)while(waitpid(children[i],NULL,0)<0&&errno==EINTR){}
         close(r);return failed?1:0;
     }
-    if(!strcmp(argv[1],"tui"))return tui(root,ids,count);
+    if(!strcasecmp(argv[1],"tui"))return tui(root,ids,count);
     char command[2048],reply[8192];
-    if(!strcmp(argv[1],"status"))strcpy(command,"STATUS\n");
-    else if(!strcmp(argv[1],"rip")){
-        for(int i=0;i<positions;i++)if(strchr(pos[i],'\t')||strchr(pos[i],'\n')||strchr(pos[i],'\r')){fprintf(stderr,"control characters in argument\n");return 2;}
+    for(int i=0;i<positions;i++)if(strchr(pos[i],'\t')||strchr(pos[i],'\n')||strchr(pos[i],'\r')){fprintf(stderr,"control characters in argument\n");return 2;}
+    if(!strcasecmp(argv[1],"status")&&!positions)strcpy(command,"STATUS\n");
+    else if(!strcasecmp(argv[1],"rip")||!strcasecmp(argv[1],"finish")||!strcasecmp(argv[1],"complete")){
         if(format(command,sizeof command,"RIP\t%s\t%s\n",positions?pos[0]:"",positions>1?pos[1]:""))return 2;
+    }else if(!strcasecmp(argv[1],"abort")&&positions>=1&&!strcasecmp(pos[0],"close")){
+        if(positions>1&&strlen(pos[1])>512){fprintf(stderr,"reason exceeds 512 bytes\n");return 2;}
+        if(format(command,sizeof command,"ABORT CLOSE\t%s\n",positions>1?pos[1]:""))return 2;
+    }else if(!strcasecmp(argv[1],"resume")&&!positions)strcpy(command,"RESUME\n");
+    else if((!strcasecmp(argv[1],"list")||!strcasecmp(argv[1],"inquire"))&&positions<2){
+        if(format(command,sizeof command,"%s\t%s\n",!strcasecmp(argv[1],"list")?"LIST":"INQUIRE",positions?pos[0]:""))return 2;
     }else{usage();return 2;}
     if(request(root,id,command,reply,sizeof reply))die("control request");
     fputs(reply,stdout);return strstr(reply,"\"ERROR\"")?1:0;

@@ -4,7 +4,7 @@ CPPFLAGS += -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64 -Isrc
 CFLAGS ?= -O2 -g
 CFLAGS += -std=c11 -Wall -Wextra -Wpedantic -Werror
 LDLIBS += -lncurses -ltinfo -lcrypto
-.PHONY: all test clean
+.PHONY: all test test-operator clean
 all: $(BUILD)/lprip $(BUILD)/test-protocol
 $(BUILD):
 	mkdir -p "$@"
@@ -15,5 +15,7 @@ $(BUILD)/test-protocol: tests/test_protocol.c src/protocol.c src/protocol.h | $(
 test: all
 	$(BUILD)/test-protocol
 	python3 tests/separation.py "$(abspath $(BUILD)/lprip)"
+test-operator: all
+	python3 tests/operator_controls.py "$(abspath $(BUILD)/lprip)"
 clean:
 	rm -f "$(BUILD)/lprip" "$(BUILD)/test-protocol"
