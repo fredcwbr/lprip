@@ -4,12 +4,12 @@ CPPFLAGS += -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64 -Isrc
 CFLAGS ?= -O2 -g
 CFLAGS += -std=c11 -Wall -Wextra -Wpedantic -Werror
 LDLIBS += -lncurses -ltinfo -lcrypto
-.PHONY: all test test-operator test-native clean
+.PHONY: all test test-operator test-native test-managed test-pdf-helper clean
 all: $(BUILD)/lprip $(BUILD)/lpnative $(BUILD)/test-protocol $(BUILD)/test-native
 $(BUILD):
 	mkdir -p "$@"
-$(BUILD)/lprip: src/lprip.c src/protocol.c src/protocol.h | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) src/lprip.c src/protocol.c -o "$@" $(LDFLAGS) $(LDLIBS)
+$(BUILD)/lprip: src/lprip.c src/protocol.c src/protocol.h src/service.c src/service.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) src/lprip.c src/protocol.c src/service.c -o "$@" $(LDFLAGS) $(LDLIBS)
 $(BUILD)/test-protocol: tests/test_protocol.c src/protocol.c src/protocol.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) tests/test_protocol.c src/protocol.c -o "$@" $(LDFLAGS)
 $(BUILD)/lpnative: src/lpnative.c src/native.c src/native.h | $(BUILD)
@@ -24,5 +24,9 @@ test-operator: all
 test-native: all
 	$(BUILD)/test-native
 	python3 tests/native_sidecar.py "$(abspath $(BUILD)/lprip)" "$(abspath $(BUILD)/lpnative)"
+test-managed: all
+	python3 tests/managed_native.py "$(abspath $(BUILD)/lprip)" "$(abspath $(BUILD)/lpnative)"
+test-pdf-helper:
+	python3 tests/pdf_helper.py "$(abspath deployment/cvtpdf.sh)"
 clean:
 	rm -f "$(BUILD)/lprip" "$(BUILD)/lpnative" "$(BUILD)/test-protocol" "$(BUILD)/test-native"

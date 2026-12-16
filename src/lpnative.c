@@ -56,8 +56,8 @@ static int child_dir(int parent,const char *name) {
     int fd=openat(parent,name,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     if(fd>=0&&private_dir(fd)){close(fd);errno=EPERM;return -1;}return fd;
 }
-static int endpoint(char *out,size_t cap,const char *root,int native) {
-    return fmt(out,cap,"%s/.run/%s",root,native?"native-LP01.sock":"LP01.sock");
+static int endpoint(char *out,size_t cap,const char *root,int native,int managed) {
+    return fmt(out,cap,"%s/.run/%s",root,managed?(native?"adapter-LP01.sock":"collector-LP01.sock"):(native?"native-LP01.sock":"LP01.sock"));
 }
 static int request(const char *path,const char *command,char *reply,size_t cap,int timeout) {
     int fd=socket(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0);if(fd<0)return -1;
@@ -85,10 +85,10 @@ static int number(const char *json,const char *key,uint64_t *value) {
 }
 static int64_t milliseconds(void) {struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (int64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
 typedef struct {
-    int rootfd,source,raw,intent,events,fifo,listener,lock,sessionfd,noatime;
+    int rootfd,source,raw,intent,events,fifo,listener,lock,sessionfd,noatime,managed,held;
     char root[PATH_MAX],path[PATH_MAX],session[33],archive[PATH_MAX],control[108],collector[108],fault[160];
     dev_t device;ino_t inode;
-    uint64_t start,offset,last_cut,base,expected_closed,sent,intended,cuts;
+    uint64_t start,offset,last_cut,base,expected_closed,sent,intended,cuts,aborts;
     unsigned char *pending;size_t length,capacity;
     EVP_MD_CTX *hash;
     ln_parser parser;
@@ -103,7 +103,7 @@ static int snapshot(sidecar *s,char *out,size_t cap,const char *state,const char
     for(size_t i=0;i<32;i++)snprintf(hash+2*i,3,"%02x",bytes[i]);
     char path[PATH_MAX*6+3],archive[PATH_MAX*6+3],fault[1024];
     if(quote(path,sizeof path,s->path)||quote(archive,sizeof archive,s->archive)||quote(fault,sizeof fault,s->fault))return -1;
-    return fmt(out,cap,"{\"schema\":\"lprip/native-sidecar/1\",\"status\":\"%s\",\"session\":\"%s\",\"printer\":\"LP01\",\"source\":%s,\"source_device\":%ju,\"source_inode\":%ju,\"source_noatime\":%s,\"native_capture_start\":%" PRIu64 ",\"native_captured_through\":%" PRIu64 ",\"native_prefix_sha256\":\"%s\",\"report_source_start\":%" PRIu64 ",\"archive\":%s,\"wire_intent_bytes\":%" PRIu64 ",\"wire_accepted_by_fifo\":%" PRIu64 ",\"wire_buffered_bytes\":%zu,\"pending_native_bytes\":%zu,\"pending_cr\":%s,\"pending_page\":%s,\"folded_cr\":%" PRIu64 ",\"inserted_lf\":%" PRIu64 ",\"pages\":%" PRIu64 ",\"cuts\":%" PRIu64 ",\"fault\":%s,\"guest_status_changed\":false,\"application_exit\":null,\"collector_receipt\":%s}\n",state,s->session,path,(uintmax_t)s->device,(uintmax_t)s->inode,s->noatime?"true":"false",s->start,s->offset,hash,s->last_cut,archive,s->intended,s->sent,s->length,s->parser.length,s->parser.cr?"true":"false",s->parser.page?"true":"false",s->parser.folded_cr,s->parser.inserted_lf,s->parser.pages,s->cuts,fault,receipt?receipt:"null");
+    return fmt(out,cap,"{\"schema\":\"lprip/native-sidecar/1\",\"managed\":%s,\"held\":%s,\"aborts\":%" PRIu64 ",\"status\":\"%s\",\"session\":\"%s\",\"printer\":\"LP01\",\"source\":%s,\"source_device\":%ju,\"source_inode\":%ju,\"source_noatime\":%s,\"native_capture_start\":%" PRIu64 ",\"native_captured_through\":%" PRIu64 ",\"native_prefix_sha256\":\"%s\",\"report_source_start\":%" PRIu64 ",\"archive\":%s,\"wire_intent_bytes\":%" PRIu64 ",\"wire_accepted_by_fifo\":%" PRIu64 ",\"wire_buffered_bytes\":%zu,\"pending_native_bytes\":%zu,\"pending_cr\":%s,\"pending_page\":%s,\"folded_cr\":%" PRIu64 ",\"inserted_lf\":%" PRIu64 ",\"pages\":%" PRIu64 ",\"cuts\":%" PRIu64 ",\"fault\":%s,\"guest_status_changed\":false,\"application_exit\":null,\"collector_receipt\":%s}\n",s->managed?"true":"false",s->held?"true":"false",s->aborts,state,s->session,path,(uintmax_t)s->device,(uintmax_t)s->inode,s->noatime?"true":"false",s->start,s->offset,hash,s->last_cut,archive,s->intended,s->sent,s->length,s->parser.length,s->parser.cr?"true":"false",s->parser.page?"true":"false",s->parser.folded_cr,s->parser.inserted_lf,s->parser.pages,s->cuts,fault,receipt?receipt:"null");
 }
 static int event(sidecar *s,const char *state,const char *receipt) {
     char buffer[REPLY_LIMIT],metadata[128];
@@ -148,7 +148,7 @@ static int flush_wire(sidecar *s) {
 static int collector_state(sidecar *s,int initial,int *caught) {
     char reply[16384];uint64_t captured,closed;
     if(request(s->collector,"STATUS\n",reply,sizeof reply,3)){if(!initial)fault(s,"COLLECTOR_UNAVAILABLE_NO_RECONNECT");return -1;}
-    if(!strstr(reply,"\"status\":\"READY\"")||number(reply,"captured",&captured)||number(reply,"closed_through",&closed)){if(!initial)fault(s,"COLLECTOR_NOT_READY");return -1;}
+    if(!strstr(reply,s->held?"\"status\":\"HELD\"":"\"status\":\"READY\"")||number(reply,"captured",&captured)||number(reply,"closed_through",&closed)){if(!initial)fault(s,"COLLECTOR_NOT_READY");return -1;}
     if(initial){uint64_t partial;if(number(reply,"partial_record_bytes",&partial)||partial||captured!=closed||!strstr(reply,"\"input_pending\":false"))return -1;s->base=captured;s->expected_closed=closed;}
     else if(closed!=s->expected_closed||captured<s->base||captured>s->base+s->sent){fault(s,"COLLECTOR_CHANGED_OR_FOREIGN_PRODUCER");return -1;}
     if(caught)*caught=captured==s->base+s->sent&&strstr(reply,"\"partial_record_bytes\":0")!=NULL;
@@ -174,12 +174,14 @@ static int capture(sidecar *s) {
     if(flush_wire(s))return -1;
     if(event(s,"CAPTURED",NULL)){fault(s,"EVENT_SYNC_FAILED");return -1;}return 1;
 }
-static void finish(sidecar *s,const char *args,char *reply,size_t cap) {
+static void dispose(sidecar *s,const char *args,char *reply,size_t cap,int aborting) {
     struct stat info;
     if(*s->fault){snprintf(reply,cap,"{\"status\":\"ERROR\",\"error\":\"SIDECAR_FAULT\"}\n");return;}
+    if(s->held){snprintf(reply,cap,"{\"status\":\"ERROR\",\"error\":\"PRINTER_HELD_RESUME_REQUIRED\"}\n");return;}
+    if(aborting&&args&&strlen(args)>512){snprintf(reply,cap,"{\"status\":\"ERROR\",\"error\":\"REASON_TOO_LONG\"}\n");return;}
     if(source_state(s,&info)){snapshot(s,reply,cap,"FAULT",NULL);return;}
     if((uint64_t)info.st_size!=s->offset){snprintf(reply,cap,"{\"status\":\"ERROR\",\"error\":\"SOURCE_NOT_CAUGHT_UP\"}\n");return;}
-    if(s->offset==s->last_cut&&s->sent==s->expected_closed-s->base){snprintf(reply,cap,"{\"status\":\"NO_DATA\"}\n");return;}
+    if(!aborting&&s->offset==s->last_cut&&s->sent==s->expected_closed-s->base){snprintf(reply,cap,"{\"status\":\"NO_DATA\"}\n");return;}
     if(ln_flush(&s->parser)||flush_wire(s)){if(!*s->fault)fault(s,"SNAPSHOT_FLUSH_FAILED");snapshot(s,reply,cap,"FAULT",NULL);return;}
     if(source_state(s,&info)){snapshot(s,reply,cap,"FAULT",NULL);return;}
     if((uint64_t)info.st_size!=s->offset){snprintf(reply,cap,"{\"status\":\"ERROR\",\"error\":\"SOURCE_NOT_QUIET_RETRY_AFTER_QUIESCING\"}\n");return;}
@@ -189,15 +191,33 @@ static void finish(sidecar *s,const char *args,char *reply,size_t cap) {
         if(!caught)poll(NULL,0,20);
     }
     if(!caught){if(!*s->fault)fault(s,"COLLECTOR_FENCE_TIMEOUT");snapshot(s,reply,cap,"FAULT",NULL);return;}
+    if(source_state(s,&info)){snapshot(s,reply,cap,"FAULT",NULL);return;}
+    if((uint64_t)info.st_size!=s->offset){snprintf(reply,cap,"{\"status\":\"ERROR\",\"error\":\"SOURCE_NOT_QUIET_RETRY_AFTER_QUIESCING\"}\n");return;}
     char command[2048],receipt[16384];
-    if(fmt(command,sizeof command,"RIP%s%s\n",args&&*args?"\t":"",args?args:"")){fault(s,"BAD_FINISH_ARGUMENTS");snapshot(s,reply,cap,"FAULT",NULL);return;}
-    if(request(s->collector,command,receipt,sizeof receipt,3)){fault(s,"RIP_RESULT_UNCERTAIN_INQUIRE_DO_NOT_RETRY");snapshot(s,reply,cap,"FAULT",NULL);return;}
+    if(fmt(command,sizeof command,"%s%s%s\n",aborting?"ABORT CLOSE":"RIP",args&&*args?"\t":"",args?args:"")){fault(s,"BAD_FINISH_ARGUMENTS");snapshot(s,reply,cap,"FAULT",NULL);return;}
+    if(request(s->collector,command,receipt,sizeof receipt,3)){fault(s,"DISPOSITION_RESULT_UNCERTAIN_INQUIRE_DO_NOT_RETRY");snapshot(s,reply,cap,"FAULT",NULL);return;}
     receipt[strcspn(receipt,"\r\n")]=0;
     uint64_t end;
-    if(!strstr(receipt,"\"status\":\"PUBLISHED\"")||number(receipt,"wire_end",&end)||end!=s->base+s->sent){fault(s,"RIP_NOT_CONFIRMED_INQUIRE");snapshot(s,reply,cap,"FAULT",receipt);return;}
-    s->cuts++;s->expected_closed=end;
-    if(event(s,"PUBLISHED",receipt)){fault(s,"PUBLICATION_RECEIPT_LOG_UNCERTAIN");snapshot(s,reply,cap,"FAULT",receipt);return;}
-    snapshot(s,reply,cap,"PUBLISHED",receipt);s->last_cut=s->offset;
+    if(!strstr(receipt,aborting?"\"status\":\"ABORTED\"":"\"status\":\"PUBLISHED\"")||number(receipt,aborting?"closed_through":"wire_end",&end)||end!=s->base+s->sent){fault(s,"DISPOSITION_NOT_CONFIRMED_INQUIRE");snapshot(s,reply,cap,"FAULT",receipt);return;}
+    const char *state=aborting?"ABORTED":"PUBLISHED";
+    if(aborting){s->aborts++;s->held=1;}else s->cuts++;
+    s->expected_closed=end;
+    if(event(s,state,receipt)){fault(s,"PUBLICATION_RECEIPT_LOG_UNCERTAIN");snapshot(s,reply,cap,"FAULT",receipt);return;}
+    snapshot(s,reply,cap,state,receipt);s->last_cut=s->offset;
+}
+static void resume(sidecar *s,char *reply,size_t cap) {
+    struct stat info;
+    if(*s->fault){snprintf(reply,cap,"{\"status\":\"ERROR\",\"error\":\"SIDECAR_FAULT\"}\n");return;}
+    if(source_state(s,&info)||collector_state(s,0,NULL)){snapshot(s,reply,cap,"FAULT",NULL);return;}
+    if(s->held){
+        char receipt[16384];
+        if(request(s->collector,"RESUME\n",receipt,sizeof receipt,3)||!strstr(receipt,"\"status\":\"READY\"")){
+            fault(s,"RESUME_NOT_CONFIRMED_INQUIRE");snapshot(s,reply,cap,"FAULT",NULL);return;
+        }
+        s->held=0;
+        if(event(s,"RESUMED",receipt)){fault(s,"RESUME_EVENT_SYNC_FAILED");snapshot(s,reply,cap,"FAULT",receipt);return;}
+        snapshot(s,reply,cap,"FOLLOWING",receipt);
+    }else snapshot(s,reply,cap,"FOLLOWING",NULL);
 }
 static void serve_client(sidecar *s,int fd) {
     struct timeval tv={.tv_sec=3};setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&tv,sizeof tv);setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&tv,sizeof tv);
@@ -211,16 +231,18 @@ static void serve_client(sidecar *s,int fd) {
     command[used]=0;
     if(!complete||memchr(command,0,used))strcpy(reply,"{\"status\":\"ERROR\",\"error\":\"BAD_REQUEST\"}\n");
     else {char *end=strchr(command,'\n');*end=0;char *args=strchr(command,'\t');if(args)*args++=0;
-        if(!strcmp(command,"STATUS")){if(snapshot(s,reply,sizeof reply,*s->fault?"FAULT":"FOLLOWING",NULL))strcpy(reply,"{\"status\":\"ERROR\",\"error\":\"STATUS_FAILED\"}\n");}
-        else if(!strcmp(command,"FINISH"))finish(s,args,reply,sizeof reply);
+        if(!strcmp(command,"STATUS")){if(snapshot(s,reply,sizeof reply,*s->fault?"FAULT":s->held?"HELD":"FOLLOWING",NULL))strcpy(reply,"{\"status\":\"ERROR\",\"error\":\"STATUS_FAILED\"}\n");}
+        else if(!strcmp(command,"FINISH")||!strcmp(command,"FINISH QUIET"))dispose(s,args,reply,sizeof reply,0);
+        else if(!strcmp(command,"ABORT CLOSE QUIET"))dispose(s,args,reply,sizeof reply,1);
+        else if(!strcmp(command,"RESUME"))resume(s,reply,sizeof reply);
         else if(!strcmp(command,"STOP")){stopping=1;strcpy(reply,"{\"status\":\"STOPPING\",\"report_closed\":false}\n");}
         else strcpy(reply,"{\"status\":\"ERROR\",\"error\":\"UNKNOWN_COMMAND\"}\n");
     }
     putall(fd,reply,strlen(reply));close(fd);
 }
 static int new_file(int dir,const char *name) {return openat(dir,name,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);}
-static int run(const char *root,const char *source,const char *from,int quiet) {
-    sidecar s;memset(&s,0,sizeof s);
+static int run(const char *root,const char *source,const char *from,int quiet,int managed) {
+    sidecar s;memset(&s,0,sizeof s);s.managed=managed;
     if(!source||*source!='/'||!from||(strcmp(from,"beginning")&&strcmp(from,"end"))||(!strcmp(from,"end")&&!quiet)){fprintf(stderr,"run requires absolute --source, --from beginning|end; end also requires --quiet at a known source boundary\n");return 2;}
     s.rootfd=open(root,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     if(s.rootfd<0||private_dir(s.rootfd)||!realpath(root,s.root))die("private runtime root");
@@ -236,7 +258,7 @@ static int run(const char *root,const char *source,const char *from,int quiet) {
     char resolved[PATH_MAX];if(!realpath(source,resolved))die("source identity");
     if(!strncmp(resolved,s.root,strlen(s.root))&&(resolved[strlen(s.root)]=='/'||!resolved[strlen(s.root)])){fprintf(stderr,"source must be outside the sidecar runtime tree\n");return 2;}
     s.device=original.st_dev;s.inode=original.st_ino;s.start=!strcmp(from,"end")?(uint64_t)original.st_size:0;s.offset=s.start;s.last_cut=s.start;
-    if(endpoint(s.collector,sizeof s.collector,s.root,0)||endpoint(s.control,sizeof s.control,s.root,1))die("socket path");
+    if(endpoint(s.collector,sizeof s.collector,s.root,0,managed)||endpoint(s.control,sizeof s.control,s.root,1,managed))die("socket path");
     if(collector_state(&s,1,NULL)){fprintf(stderr,"LP01 must be READY, quiet, and have no unclosed bytes/partial record\n");return 1;}
     int native=child_dir(s.rootfd,".native");if(native<0)die("native archive directory");
     int lp=child_dir(native,"LP01");close(native);if(lp<0)die("native LP01 directory");
@@ -263,7 +285,7 @@ static int run(const char *root,const char *source,const char *from,int quiet) {
     int64_t checked=0;
     while(!stopping){int activity=0;
         if(!*s.fault){if(milliseconds()-checked>=500){collector_state(&s,0,NULL);checked=milliseconds();}
-            if(!*s.fault)activity=capture(&s);}
+            if(!*s.fault){if(s.held){struct stat current;source_state(&s,&current);}else activity=capture(&s);}}
         struct pollfd p={.fd=s.listener,.events=POLLIN};int ready=poll(&p,1,activity>0?0:100);
         if(ready<0&&errno!=EINTR){fault(&s,"CONTROL_POLL_FAILED");break;}
         if(ready>0&&(p.revents&POLLIN)){int client=accept4(s.listener,NULL,NULL,SOCK_CLOEXEC);
@@ -276,23 +298,27 @@ static int run(const char *root,const char *source,const char *from,int quiet) {
 }
 int main(int argc,char **argv) {
     umask(0077);signal(SIGPIPE,SIG_IGN);signal(SIGTERM,stop_signal);signal(SIGINT,stop_signal);
-    if(argc<2){fprintf(stderr,"lpnative run --source ABS --from beginning|end [--quiet] | status | finish --quiet [NAME [DIRECTORY]] | stop; --root DIR or LPRIP_ROOT\n");return 2;}
-    if(!strcmp(argv[1],"--version")){puts("0.1.0-native-sidecar");return 0;}
-    const char *root=getenv("LPRIP_ROOT"),*source=NULL,*from=NULL,*positions[2]={NULL,NULL};int quiet=0,count=0;
+    if(argc<2){fprintf(stderr,"lpnative run --source ABS --from beginning|end [--quiet] | status | finish --quiet [NAME [DIRECTORY]] | abort --quiet [REASON] | resume | stop; --root DIR or LPRIP_ROOT\n");return 2;}
+    if(!strcmp(argv[1],"--version")){puts("0.2.0-managed-native");return 0;}
+    const char *root=getenv("LPRIP_ROOT"),*source=NULL,*from=NULL,*positions[2]={NULL,NULL};int quiet=0,count=0,managed=0;
     for(int i=2;i<argc;i++){
         if(!strcmp(argv[i],"--root")&&i+1<argc)root=argv[++i];
         else if(!strcmp(argv[i],"--source")&&i+1<argc)source=argv[++i];
         else if(!strcmp(argv[i],"--from")&&i+1<argc)from=argv[++i];
         else if(!strcmp(argv[i],"--quiet"))quiet=1;
+        else if(!strcmp(argv[i],"--managed"))managed=1;
         else if(count<2)positions[count++]=argv[i];else return 2;
     }
     if(!root||!*root){fprintf(stderr,"runtime root required\n");return 2;}
-    if(!strcasecmp(argv[1],"run")){if(count)return 2;return run(root,source,from,quiet);}
-    char path[108],command[2048],reply[REPLY_LIMIT];if(endpoint(path,sizeof path,root,1))die("native socket path");
+    if(!strcasecmp(argv[1],"run")){if(count)return 2;return run(root,source,from,quiet,managed);}
+    if(managed||source||from){fprintf(stderr,"source/from/managed are run-only options\n");return 2;}
+    char path[108],command[2048],reply[REPLY_LIMIT];if(endpoint(path,sizeof path,root,1,0))die("native socket path");
     for(int i=0;i<count;i++)if(strpbrk(positions[i],"\r\n\t"))return 2;
     if(!strcasecmp(argv[1],"status")&&!count)strcpy(command,"STATUS\n");
     else if(!strcasecmp(argv[1],"stop")&&!count)strcpy(command,"STOP\n");
-    else if(!strcasecmp(argv[1],"finish")&&quiet){if(fmt(command,sizeof command,"FINISH\t%s\t%s\n",count?positions[0]:"",count>1?positions[1]:""))return 2;}
+    else if(!strcasecmp(argv[1],"finish")&&quiet){if(fmt(command,sizeof command,"FINISH QUIET\t%s\t%s\n",count?positions[0]:"",count>1?positions[1]:""))return 2;}
+    else if(!strcasecmp(argv[1],"abort")&&quiet&&count<2){if(fmt(command,sizeof command,"ABORT CLOSE QUIET\t%s\n",count?positions[0]:""))return 2;}
+    else if(!strcasecmp(argv[1],"resume")&&!count)strcpy(command,"RESUME\n");
     else {fprintf(stderr,"finish requires --quiet: operator confirms source is quiesced at the intended boundary\n");return 2;}
     if(request(path,command,reply,sizeof reply,20))die("native control request (inquire before retrying finish)");
     fputs(reply,stdout);return strstr(reply,"\"status\":\"ERROR\"")||strstr(reply,"\"status\":\"FAULT\"")?1:0;

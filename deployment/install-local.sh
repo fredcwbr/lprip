@@ -37,6 +37,9 @@ guard_runtime() {
 }
 guard_runtime "$runtime"
 if (( check_only )); then exit 0; fi
+# Never replace client executables underneath a running older collector/adapter.
+# Endpoint presence also refuses unexplained stale state; no unlink/stop occurs.
+if (( rebuild )); then python3 "$package/assert_stopped.py" "$runtime"; fi
 for tool in git make cc pkg-config sha256sum; do
     command -v "$tool" >/dev/null || fail "missing $tool; see deployment README.md"
 done
@@ -56,6 +59,8 @@ if len(str(runtime / '.run/AAAAAAAAAAAAAAAA.sock').encode()) > 107:
     raise SystemExit('Runtime root too long for maximum-length printer IDs')
 if len(str(test_tmp / 'lprip-12345678/.run/native-LP01.sock').encode()) > 107:
     raise SystemExit('Test fixture path too long for Unix control sockets')
+if len(str(test_tmp / 'mn-12345678/r/.run/collector-LP01.sock').encode()) > 107:
+    raise SystemExit('Managed-native test path too long for Unix control sockets')
 PY
 if (( rebuild )); then
     git -C "$workspace/lprip" rev-parse --git-dir >/dev/null || fail 'existing lprip checkout not found'
@@ -126,7 +131,7 @@ if not hasattr(fpdf.FPDF, 'polygon'):
 print('Renderer dependencies:', fpdf.__version__, fontTools.__version__, PIL.__version__, pypdf.__version__)
 PY
 python3 -m unittest discover -s "$workspace/lprip/deployment" -p test_runtime_guard.py -v
-make -C "$workspace/lprip" test test-operator test-native BUILD="$scratch/build/lprip"
+make -C "$workspace/lprip" test test-operator test-native test-managed test-pdf-helper BUILD="$scratch/build/lprip"
 make -C "$workspace/prt1403" -f Makefile.sim990 test BUILD="$scratch/build/prt1403" PYTHON="$python"
 
 if [[ ! -e "$workspace/config.env" && ! -L "$workspace/config.env" ]]; then
@@ -142,7 +147,11 @@ if [[ ! -e "$workspace/config.env" && ! -L "$workspace/config.env" ]]; then
         printf '%s\n' 'LPRIP_PRINTERS=LP01,LP02' 'LPRIP_DEFAULT_PRINTER=LP01' \
           'LPRIP_FILENAME=lp-{printer}-{date}-NNNNNN-XXXXXX' \
           'LPRIP_FILEPATH=reports/{printer}/{date}' 'LPRIP_EXTENSION=.lst' 'LPRIP_FORMAT=raw' \
-          "LPRIP_DESCRIPTION='Local virtual-printer output'"
+          "LPRIP_DESCRIPTION='Local virtual-printer output'" \
+          '# Native capture disabled until an explicit current source/start policy is chosen.' \
+          '# LPRIP_LP01_NATIVE_SOURCE=/absolute/private/regular/lp01.out' \
+          '# LPRIP_LP01_NATIVE_FROM=end' '# LPRIP_LP01_NATIVE_QUIET=1'
+
     } > "$workspace/config.env"
     {
         printf '#!/usr/bin/env bash\n# spoolripper guarded launcher v1\nset -euo pipefail\nset -a\nsource %q\nset +a\n' "$workspace/config.env"
@@ -176,8 +185,20 @@ if [[ ! -e "$workspace/bin/lpnative" && ! -L "$workspace/bin/lpnative" ]]; then
 else
     [[ ! -L "$workspace/bin/lpnative" ]] && grep -q '^# spoolripper guarded native launcher v1$' "$workspace/bin/lpnative" || fail 'existing native launcher unrecognized; not overwritten'
 fi
+# Add a separate launcher: never overwrite the user's runtime/cvtpdf.sh.
+if [[ ! -e "$workspace/bin/cvtpdf" && ! -L "$workspace/bin/cvtpdf" ]]; then
+    {
+        printf '#!/usr/bin/env bash\n# spoolripper sealed PDF helper v1\nset -euo pipefail\nset -a\nsource %q\nset +a\n' "$workspace/config.env"
+        printf 'python3 %q --runtime "$LPRIP_ROOT" --mountpoint "$SPOOLRIPPER_RUNTIME_MOUNT" --source "$SPOOLRIPPER_RUNTIME_SOURCE" --fstype "$SPOOLRIPPER_RUNTIME_FSTYPE" >/dev/null\n' "$workspace/lprip/deployment/runtime_guard.py"
+        printf 'exec bash %q "$@"\n' "$workspace/lprip/deployment/cvtpdf.sh"
+    } > "$workspace/bin/cvtpdf"
+    chmod 700 "$workspace/bin/cvtpdf"
+else
+    [[ ! -L "$workspace/bin/cvtpdf" ]] && grep -q '^# spoolripper sealed PDF helper v1$' "$workspace/bin/cvtpdf" || fail 'existing cvtpdf launcher unrecognized; not overwritten'
+fi
 printf '\nREADY: checks passed. No persistent service started.\n'
-printf 'Native sidecar guide: %s/lprip/deployment/NATIVE.md (source filename is required; not auto-attached)\n' "$workspace"
+printf 'Managed native service and safe handover: %s/lprip/deployment/MANAGED.md\n' "$workspace"
+printf 'Standalone legacy sidecar guide: %s/lprip/deployment/NATIVE.md (do not run beside managed mode)\n' "$workspace"
 printf 'Source/config: %s\nBuild/download: %s\nRETAINED runtime: %s\nDisposable fixtures: %s\n' "$workspace" "$scratch" "$runtime" "$test_tmp"
 printf 'Start collector: %q serve\nSeparate terminal: %q tui\n' "$workspace/bin/lprip" "$workspace/bin/lprip"
 printf 'Old workspace/spool and all accepted LP01 files were left untouched. No data migration performed.\n'

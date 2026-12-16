@@ -4,6 +4,7 @@
  * remote headless Linux. No prt1403/TI/IBM/Burroughs code copied.
  * See README.md for scope, assumptions, source credits and protocol. */
 #include "protocol.h"
+#include "service.h"
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <sys/socket.h>
@@ -30,7 +31,7 @@
 #include <ncurses.h>
 #include <openssl/evp.h>
 
-#define VERSION "0.2.0-operator"
+#define VERSION "0.3.0-native-service"
 #define MAXLP 16
 #define RECORD_LIMIT (1024u*1024u)
 static volatile sig_atomic_t stopping;
@@ -451,7 +452,7 @@ static void handle_client(worker *w,int fd) {
         if(!strcmp(b,"STATUS")||(!strcmp(b,"INQUIRE")&&(!args||!*args)))status(w,reply,sizeof reply);
         else if(!strcmp(b,"LIST"))list_jobs(w,args?args:"",reply,sizeof reply);
         else if(!strcmp(b,"INQUIRE"))inquire_job(w,args,reply,sizeof reply);
-        else if(!strcmp(b,"ABORT CLOSE")){
+        else if(!strcmp(b,"ABORT CLOSE")||!strcmp(b,"ABORT CLOSE QUIET")){
             if(args&&strlen(args)>512)strcpy(reply,"{\"status\":\"ERROR\",\"error\":\"REASON_TOO_LONG\"}\n");
             else {
                 int r=abort_close(w,args);
@@ -464,7 +465,7 @@ static void handle_client(worker *w,int fd) {
             else if(pending)strcpy(reply,"{\"status\":\"ERROR\",\"error\":\"INPUT_NOT_QUIET\"}\n");
             else if(number_save(w->spoolfd,"held",0))strcpy(reply,"{\"status\":\"ERROR\",\"error\":\"RESUME_STATE_WRITE_FAILED\"}\n");
             else {w->held=0;strcpy(reply,"{\"status\":\"READY\",\"guest_status_changed\":false}\n");}
-        }else if(!strcmp(b,"RIP")||!strcmp(b,"FINISH")||!strcmp(b,"COMPLETE")){
+        }else if(!strcmp(b,"RIP")||!strcmp(b,"FINISH")||!strcmp(b,"COMPLETE")||!strcmp(b,"RIP QUIET")||!strcmp(b,"FINISH QUIET")||!strcmp(b,"COMPLETE QUIET")){
             char *name=args,*dir=NULL;if(name){dir=strchr(name,'\t');if(dir)*dir++=0;}
             if(*w->fault)strcpy(reply,"{\"status\":\"ERROR\",\"error\":\"PRINTER_FAULT\"}\n");
             else if(w->held)strcpy(reply,"{\"status\":\"ERROR\",\"error\":\"PRINTER_HELD\"}\n");
@@ -479,7 +480,7 @@ static void handle_client(worker *w,int fd) {
     (void)write_all(fd,reply,strlen(reply));close(fd);
 }
 static int socket_path(char out[108],const char *root,const char *id) {return format(out,108,"%s/.run/%s.sock",root,id);}
-static void worker_run(int rootfd,const char *root,const char *id) {
+static void worker_run(int rootfd,const char *root,const char *id,int native) {
     worker w;memset(&w,0,sizeof w);w.rootfd=rootfd;strcpy(w.root,root);strcpy(w.id,id);
     if(identifier(w.epoch))die("random epoch");
     char path[128];snprintf(path,sizeof path,".spool/%s",id);
@@ -497,7 +498,7 @@ static void worker_run(int rootfd,const char *root,const char *id) {
     if(!*w.fault)body_flags|=O_TRUNC;
     w.body=openat(w.spoolfd,"active.body",body_flags,0600);if(w.body<0)die("derived body open");
     lp_parser_init(&w.parser,RECORD_LIMIT,w.start,record_cb,end_cb,&w);
-    char endpoint[108],fifo_name[64];if(socket_path(endpoint,root,id))die("Unix socket path exceeds 107 bytes");
+    char endpoint[108],fifo_name[64];if(socket_path(endpoint,root,native?"collector-LP01":id))die("Unix socket path exceeds 107 bytes");
     snprintf(fifo_name,sizeof fifo_name,"%s.fifo",id);
     if(mkfifoat(w.runfd,fifo_name,0600)&&errno!=EEXIST)die("FIFO create");
     struct stat fs;if(fstatat(w.runfd,fifo_name,&fs,AT_SYMLINK_NOFOLLOW)||!S_ISFIFO(fs.st_mode)||fs.st_uid!=getuid())die("unsafe FIFO");
@@ -529,12 +530,15 @@ static void worker_run(int rootfd,const char *root,const char *id) {
 static int request(const char *root,const char *id,const char *command,char *reply,size_t cap) {
     char resolved[PATH_MAX],path[108];if(!realpath(root,resolved)||socket_path(path,resolved,id))return -1;
     int f=socket(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0);if(f<0)return -1;
-    struct timeval tv={.tv_sec=3};setsockopt(f,SOL_SOCKET,SO_RCVTIMEO,&tv,sizeof tv);setsockopt(f,SOL_SOCKET,SO_SNDTIMEO,&tv,sizeof tv);
+    struct timeval tv={.tv_sec=25};setsockopt(f,SOL_SOCKET,SO_RCVTIMEO,&tv,sizeof tv);setsockopt(f,SOL_SOCKET,SO_SNDTIMEO,&tv,sizeof tv);
     struct sockaddr_un a;memset(&a,0,sizeof a);a.sun_family=AF_UNIX;strcpy(a.sun_path,path);
-    if(connect(f,(struct sockaddr *)&a,sizeof a)||write_all(f,command,strlen(command))){close(f);return -1;}
+    if(connect(f,(struct sockaddr *)&a,sizeof a)){close(f);return -1;}
+    struct ucred peer;socklen_t len=sizeof peer;
+    if(getsockopt(f,SOL_SOCKET,SO_PEERCRED,&peer,&len)||peer.uid!=getuid()){close(f);errno=EPERM;return -1;}
+    if(write_all(f,command,strlen(command))){close(f);return -1;}
     shutdown(f,SHUT_WR);size_t n=0;
     while(n+1<cap){ssize_t r=read(f,reply+n,cap-n-1);if(r<0&&errno==EINTR)continue;if(r<0){close(f);return -1;}if(!r)break;n+=(size_t)r;}
-    close(f);reply[n]=0;return n?0:-1;
+    close(f);if(n+1==cap){errno=EMSGSIZE;return -1;}reply[n]=0;return n?0:-1;
 }
 static int ids_parse(const char *list,char ids[MAXLP][17]) {
     if(strlen(list)>MAXLP*17)return -1;
@@ -566,16 +570,25 @@ static void tui_view(const char *text) {
         if((key=='k'||key==KEY_UP)&&top)top--;
     }
 }
+static int tui_quiet(int row) {
+    char value[16]="";echo();timeout(-1);
+    mvprintw(row,0,"Guest output flushed/quiet at intended boundary? Type QUIET: ");clrtoeol();
+    int result=getnstr(value,15);noecho();timeout(250);
+    return result!=ERR&&!strcmp(value,"QUIET");
+}
 static int tui(const char *root,char ids[MAXLP][17],int count) {
     if(!isatty(STDIN_FILENO)||!isatty(STDOUT_FILENO)){fprintf(stderr,"ncurses TUI requires a terminal\n");return 2;}
     if(!initscr())return 1;
     cbreak();noecho();keypad(stdscr,TRUE);timeout(250);
-    int selected=0;char message[8192]="",reply[8192];
+    int selected=0,native[MAXLP]={0};char message[65536]="",reply[65536],detail[256]="";
     while(!stopping){erase();mvprintw(0,0,"lprip %s | j/k LP | r/n finish | a ABORT CLOSE | u resume | h history | i inquire | q exit",VERSION);
         for(int i=0;i<count;i++){
             if(request(root,ids[i],"STATUS\n",reply,sizeof reply))snprintf(reply,sizeof reply,"unavailable: %s",strerror(errno));
-            char visible[8192];printable(visible,sizeof visible,reply);mvprintw(i+2,0,"%c %s %.*s",i==selected?'>':' ',ids[i],COLS>24?COLS-24:1,visible);
+            native[i]=strstr(reply,"\"input_mode\":\"native\"")!=NULL;
+            if(i==selected){const char *tail=native[i]?strstr(reply,"\"pending_native_bytes\":"):NULL;snprintf(detail,sizeof detail,"%s%.180s",native[i]?"Native: ":"",tail?tail:native[i]?"backend unavailable; inquire for details":"");}
+            char visible[65536];printable(visible,sizeof visible,reply);mvprintw(i+2,0,"%c %s %.*s",i==selected?'>':' ',ids[i],COLS>24?COLS-24:1,visible);
         }
+        mvprintw(count+3,0,"%.*s",COLS>1?COLS-1:1,detail);
         mvprintw(count+4,0,"%.*s",COLS>1?COLS-1:1,message);refresh();int key=getch();
         if(key=='q')break;
         if(key=='j'||key==KEY_DOWN)selected=(selected+1)%count;
@@ -588,7 +601,7 @@ static int tui(const char *root,char ids[MAXLP][17],int count) {
                 mvprintw(count+6,0,"%s",prompt);clrtoeol();getnstr(value,512);
                 if(key=='a'){
                     if(strcmp(value,"ABORT CLOSE"))send=0;
-                    else {mvprintw(count+7,0,"Reason: ");clrtoeol();getnstr(value,512);snprintf(command,sizeof command,"ABORT CLOSE\t%s\n",value);}
+                    else {mvprintw(count+7,0,"Reason: ");clrtoeol();getnstr(value,512);snprintf(command,sizeof command,"ABORT CLOSE%s\t%s\n",native[selected]?" QUIET":"",value);if(native[selected]&&!tui_quiet(count+8))send=0;}
                 }else snprintf(command,sizeof command,"%s\t%s\n",key=='h'?"LIST":"INQUIRE",value);
                 noecho();timeout(250);
             }
@@ -599,19 +612,20 @@ static int tui(const char *root,char ids[MAXLP][17],int count) {
             }else strcpy(message,"ABORT CLOSE canceled");
         }
         if(key=='r'||key=='n'){
-            char command[2048]="RIP\n";
+            char command[2048];snprintf(command,sizeof command,"RIP%s\n",native[selected]?" QUIET":"");
             if(key=='n'){
                 char name[241]="",dir[1024]="";echo();timeout(-1);
                 mvprintw(count+6,0,"Filename/template (- for default): ");clrtoeol();getnstr(name,240);
                 mvprintw(count+7,0,"Relative directory (empty for default): ");clrtoeol();getnstr(dir,1023);
-                noecho();timeout(250);snprintf(command,sizeof command,"RIP\t%s\t%s\n",*name?name:"-",dir);
+                noecho();timeout(250);snprintf(command,sizeof command,"RIP%s\t%s\t%s\n",native[selected]?" QUIET":"",*name?name:"-",dir);
             }
+            if(native[selected]&&!tui_quiet(count+8)){strcpy(message,"Native finish canceled: quiet boundary not confirmed");continue;}
             if(request(root,ids[selected],command,reply,sizeof reply))snprintf(message,sizeof message,"request failed: %s",strerror(errno));else printable(message,sizeof message,reply);
         }
     }endwin();return 0;
 }
 static void usage(void) {
-    fprintf(stderr,"lprip " VERSION "\nUsage:\n  lprip serve --root DIR [--printers LP01,LP02]\n  lprip status --root DIR [--printer LP01]\n  lprip rip|finish|complete --root DIR [--printer LP01] [FILENAME [RELATIVE-DIRECTORY]]\n  lprip ABORT CLOSE --root DIR [--printer LP01] [REASON]\n  lprip resume --root DIR [--printer LP01]\n  lprip list --root DIR [--printer LP01] [AFTER-JOB-TOKEN]\n  lprip inquire --root DIR [--printer LP01] [JOB-TOKEN]\n  lprip tui --root DIR [--printers LP01,LP02]\nRoot must be private (mode 0700); host controls do not change guest status.\n");
+    fprintf(stderr,"lprip " VERSION "\nUsage:\n  lprip serve --root DIR [--printers LP01,LP02] [--native-source ABS --native-from beginning|end [--quiet]]\n  lprip status --root DIR [--printer LP01]\n  lprip rip|finish|complete --root DIR [--printer LP01] [--quiet] [FILENAME [RELATIVE-DIRECTORY]]\n  lprip ABORT CLOSE --root DIR [--printer LP01] [--quiet] [REASON]\n  lprip resume --root DIR [--printer LP01]\n  lprip list --root DIR [--printer LP01] [AFTER-JOB-TOKEN]\n  lprip inquire --root DIR [--printer LP01] [JOB-TOKEN]\n  lprip tui --root DIR [--printers LP01,LP02]\nNative ENV: LPRIP_LP01_NATIVE_SOURCE, LPRIP_LP01_NATIVE_FROM, LPRIP_LP01_NATIVE_QUIET=0|1.\nNative cut/abort requires --quiet for each disposition; end-start also requires it.\nRoot must be private (mode 0700); host controls do not change guest status.\n");
 }
 int main(int argc,char **argv) {
     umask(0077);signal(SIGPIPE,SIG_IGN);signal(SIGTERM,stop_signal);signal(SIGINT,stop_signal);
@@ -619,45 +633,45 @@ int main(int argc,char **argv) {
     const char *root=getenv("LPRIP_ROOT"),*list=getenv("LPRIP_PRINTERS"),*id=getenv("LPRIP_DEFAULT_PRINTER");
     if(!list||!*list)list="LP01";
     if(!id||!*id)id="LP01";
-    const char *pos[2]={NULL,NULL};int positions=0;
+    lp_native_config native={.source=getenv("LPRIP_LP01_NATIVE_SOURCE"),.from=getenv("LPRIP_LP01_NATIVE_FROM"),.quiet=0};
+    const char *q=getenv("LPRIP_LP01_NATIVE_QUIET");
+    if(q&&*q&&strcmp(q,"0")&&strcmp(q,"1")){fprintf(stderr,"LPRIP_LP01_NATIVE_QUIET must be 0 or 1\n");return 2;}
+    native.quiet=q&&!strcmp(q,"1");
+    const char *pos[2]={NULL,NULL};int positions=0,quiet=0,native_options=0;
     for(int i=2;i<argc;i++){
         if(!strcmp(argv[i],"--root")&&i+1<argc)root=argv[++i];
         else if(!strcmp(argv[i],"--printers")&&i+1<argc)list=argv[++i];
         else if(!strcmp(argv[i],"--printer")&&i+1<argc)id=argv[++i];
+        else if(!strcmp(argv[i],"--native-source")&&i+1<argc){native.source=argv[++i];native_options=1;}
+        else if(!strcmp(argv[i],"--native-from")&&i+1<argc){native.from=argv[++i];native_options=1;}
+        else if(!strcmp(argv[i],"--quiet"))quiet=1;
+        else if(!strncmp(argv[i],"--",2)){usage();return 2;}
         else if(positions<2)pos[positions++]=argv[i];else{usage();return 2;}
     }
     if(!root||!*root||!printer_id(id)){usage();return 2;}
+    if(native_options&&strcmp(argv[1],"serve")){fprintf(stderr,"native source/from options are serve-only\n");return 2;}
     char ids[MAXLP][17];int count=ids_parse(list,ids);if(count<0){fprintf(stderr,"invalid/duplicate printer IDs\n");return 2;}
     if(!strcmp(argv[1],"serve")){
         char absolute[PATH_MAX];int r=root_open(root,absolute);if(r<0)die("private root");
         char endpoint[108];if(socket_path(endpoint,absolute,ids[0]))die("Unix socket root path too long");
-        pid_t children[MAXLP]={0};int active=0;
-        for(int i=0;i<count;i++){
-            pid_t child=fork();if(child<0){stopping=1;break;}if(!child)worker_run(r,absolute,ids[i]);children[active++]=child;
-        }
-        int failed=0;
-        while(active&&!stopping){
-            for(int i=0;i<count;i++)if(children[i]>0){int status_code;pid_t result=waitpid(children[i],&status_code,WNOHANG);
-                if(result>0){children[i]=0;active--;failed=1;stopping=1;}}
-            if(!stopping){struct timespec delay={.tv_nsec=100000000};nanosleep(&delay,NULL);}
-        }
-        for(int i=0;i<count;i++)if(children[i]>0)kill(children[i],SIGTERM);
-        for(int i=0;i<count;i++)if(children[i]>0)while(waitpid(children[i],NULL,0)<0&&errno==EINTR){}
-        close(r);return failed?1:0;
+        if(positions){close(r);usage();return 2;}
+        native.quiet=native.quiet||quiet;
+        int result=lp_service_run(r,absolute,ids,count,&native,worker_run,&stopping);
+        close(r);return result;
     }
     if(!strcasecmp(argv[1],"tui"))return tui(root,ids,count);
-    char command[2048],reply[8192];
+    char command[2048],reply[65536];
     for(int i=0;i<positions;i++)if(strchr(pos[i],'\t')||strchr(pos[i],'\n')||strchr(pos[i],'\r')){fprintf(stderr,"control characters in argument\n");return 2;}
     if(!strcasecmp(argv[1],"status")&&!positions)strcpy(command,"STATUS\n");
     else if(!strcasecmp(argv[1],"rip")||!strcasecmp(argv[1],"finish")||!strcasecmp(argv[1],"complete")){
-        if(format(command,sizeof command,"RIP\t%s\t%s\n",positions?pos[0]:"",positions>1?pos[1]:""))return 2;
+        if(format(command,sizeof command,"RIP%s\t%s\t%s\n",quiet?" QUIET":"",positions?pos[0]:"",positions>1?pos[1]:""))return 2;
     }else if(!strcasecmp(argv[1],"abort")&&positions>=1&&!strcasecmp(pos[0],"close")){
         if(positions>1&&strlen(pos[1])>512){fprintf(stderr,"reason exceeds 512 bytes\n");return 2;}
-        if(format(command,sizeof command,"ABORT CLOSE\t%s\n",positions>1?pos[1]:""))return 2;
+        if(format(command,sizeof command,"ABORT CLOSE%s\t%s\n",quiet?" QUIET":"",positions>1?pos[1]:""))return 2;
     }else if(!strcasecmp(argv[1],"resume")&&!positions)strcpy(command,"RESUME\n");
     else if((!strcasecmp(argv[1],"list")||!strcasecmp(argv[1],"inquire"))&&positions<2){
         if(format(command,sizeof command,"%s\t%s\n",!strcasecmp(argv[1],"list")?"LIST":"INQUIRE",positions?pos[0]:""))return 2;
     }else{usage();return 2;}
     if(request(root,id,command,reply,sizeof reply))die("control request");
-    fputs(reply,stdout);return strstr(reply,"\"ERROR\"")?1:0;
+    fputs(reply,stdout);return strstr(reply,"\"status\":\"ERROR\"")||strstr(reply,"\"status\":\"FAULT\"")?1:0;
 }

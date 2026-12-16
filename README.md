@@ -1,10 +1,12 @@
 # lprip — standalone C multi-LP spooler prototype
 
-**Version 0.2.0-operator · December 15, 2026**
+**Version 0.3.0-native-service · December 16, 2026**
 
 Project author/direction: **Frederico Carlos Wilhelms**. Implementation and documentation assistance: **Academia Co-scientist / Academia.edu, GPT-6.1 Sol**, remote headless Linux.
 
-## Status: runnable host collector and regular-file sidecar; live SIM990 trial pending
+## Status: serve-managed native LP01 correction; alpha deployment pending
+
+The Dec15 baseline captured a real SYS300 log, published it and rendered the author-approved 1403-style PDF (project records16/17). This Dec16 revision integrates native lifecycle and byte-fenced CLI/ncurses cuts behind `lprip serve`; it is cloud-tested, not yet accepted on alpha. Read [deployment/MANAGED.md](deployment/MANAGED.md) for explicit source ENV, quiet confirmation, safe host-only handover, HOLD/RESUME and the corrected sealed-report PDF helper. **SIM990/LPDSR driver work remains deferred pending catalog recovery.** Do not replace executables while the older host service is running.
 
 This directory is the single Git project for the new independent accessory. It contains:
 
@@ -17,23 +19,18 @@ This directory is the single Git project for the new independent accessory. It c
 
 **The offline separation harness assumes filename-collision handling and crash recovery; it does not test them.** Automatic crash reconciliation remains unimplemented. Version 0.2 adds explicit operator disposition instead: an unresolved startup tail is quarantined in FAULT while the host control endpoint remains available. `ABORT CLOSE` retains the raw range, writes an ABORTED action and leaves that virtual printer HELD. The operator must explicitly RESUME at a quiet, known next-record boundary. This is not automatic recovery or power-loss acceptance. No working SIM990 configuration, native LPDSR, alpha executable or guest media is changed.
 
-## Read-only single-printer native sidecar
+## Read-only native LP01 backend
 
-`lpnative` follows an explicitly selected existing regular printer file read-only,
-retains exact observed native bytes in a separate session archive, and feeds
-normalized CR/LF/FF records to LP01. It changes no SIM990 attachment or guest code.
-Use `lpnative finish --quiet` for ordered host snapshots while it owns LP01;
-EOF and native six-FF sequences never automatically end a report. Read
-[deployment/NATIVE.md](deployment/NATIVE.md) before use, especially the one-producer,
-append-only source and no-direct-TUI-RIP constraints. Synthetic strict/UBSan checks
-pass; a live alpha source filename and integration trial are still required.
+With `LPRIP_LP01_NATIVE_SOURCE` and explicit `LPRIP_LP01_NATIVE_FROM`, `serve` owns the C adapter and routes both public control paths through it. `lpnative finish --quiet` and `lprip finish --quiet` use the same tail flush/collector byte fence. ncurses asks for QUIET; native ABORT CLOSE pauses both host components until RESUME. Native status is included in ordinary status/inquiry. No source writes, guest completion/reprint or native FF/EOF job inference is introduced. Driver work is separate and deferred.
+
+[deployment/MANAGED.md](deployment/MANAGED.md) is the current operating guide. [deployment/NATIVE.md](deployment/NATIVE.md) describes the preserved standalone legacy mode; do not run it alongside managed mode. A `cvtpdf` helper converts sealed .wire artifacts using the existing renderer, without changing the approved historical presentation or silently overwriting older PDFs.
 
 ## Local deployment package
 
 For Frederico's selected `/home/fred/co-scientist-outputs/spoolripper` workspace and
 `/home/fred/co-scientist-outputs/projectPurge/spoolripper` expendable tree, see
-[deployment/README.md](deployment/README.md). The one-ZIP delivery restores both
-Git histories, builds/tests locally and supplies launchers. It neither configures
+[deployment/README.md](deployment/README.md). The historical one-ZIP deliveries restore both
+Git histories, build/test locally and supply launchers. The Dec16 correction is an incremental Git-bundle update to the same checkout; it does not replace or repack those ZIPs. It neither configures
 SIM990 nor starts a permanent service. The corrected installer keeps retained
 runtime data at `/home/fred/co-scientist-outputs/tmspool/spoolripper`, on the
 approved non-`sync` mount, with a kernel-FD mount-policy check at setup and launch.
@@ -49,7 +46,7 @@ From this directory:
 
 ```sh
 make
-make test
+make test test-operator test-native test-managed test-pdf-helper
 ```
 
 To keep generated binaries outside the project:

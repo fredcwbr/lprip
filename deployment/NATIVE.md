@@ -1,4 +1,6 @@
-# Single-printer read-only native-file sidecar
+# Single-printer read-only native-file sidecar — legacy standalone mode
+
+**December16 update:** use [MANAGED.md](MANAGED.md) for the current serve-managed backend and coordinated CLI/ncurses controls. This file preserves the standalone prototype's interfaces/constraints. The Dec15 source-not-yet-live wording below is historical: project reports16/17 record its successful live alpha demonstration. That does not establish alpha deployment of the new managed revision. Never run a standalone follower beside a managed native channel.
 
 **Frederico Carlos Wilhelms · December 15, 2026**
 

@@ -1,5 +1,7 @@
 # Guarded local spoolripper deployment
 
+**December16 managed correction:** [MANAGED.md](MANAGED.md) is the current guide. `serve` can own an explicitly configured native LP01 backend; both clients and ncurses use its byte-fenced dispositions. Installer rebuilds now refuse existing control endpoints or held host locks instead of replacing executables underneath the running Dec15 prototype. The absent `bin/cvtpdf` launcher is added without replacing the user's runtime `cvtpdf.sh`, config or other launchers. Older ZIPs below remain historical and unchanged. Driver work stays deferred; no simulator/recovery restart is authorized by the update.
+
 **Native sidecar addition:** for the latest package `spoolripper-native-sidecar-20261215.zip`, read [NATIVE.md](NATIVE.md). Its updater supports the accepted 99ed379 installation, adds a guarded `lpnative` launcher without replacing configuration, and runs `test-native` in addition to the checks below. The filesystem correction remains unchanged; the earlier fsfix package/instructions below are historical. Live native-source connection still requires your exact regular-file path and starting boundary.
 
 **Frederico Carlos Wilhelms · December 15, 2026**
