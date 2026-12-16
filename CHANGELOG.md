@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1-history-time — December 16, 2026
+
+- Add each job's recorded UTC timestamp to TUI History and the additive LIST response. Reports use `host_seal` (cut/publication); ABORT CLOSE jobs use `host_closed`. Older reports may fall back to recorded `host_start`; unavailable/unreadable metadata displays `unknown`, never file mtime or the current time.
+- History labels UTC and places timestamp first on each job entry. Expose `timestamp_source`; keep token ordering,32-entry pagination/cursors and inquiry unchanged. Read existing manifests without rewriting/migrating archives. Ignore nested/escaped text pretending to be a timestamp key.
+- Add metadata/old-job/mtime compatibility coverage and exercise timestamp display in the actual native ncurses History workflow. Operator suite now5 tests; all passive/normalized/protocol/converter regressions retained. No capture/cut protocol, sidecar, renderer, source or guest change.
+
 ## 0.4.0-plain-operator — December 16, 2026
 
 - Adopt the author's12:19 clarified checkpoint: standard plain LP01 and deliberately lossy operator-managed reporting; defer consistency and SIM990/LPDSR work until catalog recovery AND Y2K.

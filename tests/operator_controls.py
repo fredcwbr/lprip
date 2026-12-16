@@ -77,6 +77,11 @@ class OperatorControls(unittest.TestCase):
         self.assertEqual(report['wire_start'], len(wire))
         history = self.cli('list')['jobs']
         self.assertEqual(len(history), 2)
+        for item in history:
+            manifest = self.cli('inquire', item['job'])['manifest']
+            key = 'host_closed' if item['job'].startswith('abort-') else 'host_seal'
+            self.assertEqual(item['timestamp'], manifest[key])
+            self.assertEqual(item['timestamp_source'], key)
         sealed = self.cli('inquire', 'report-' + report['transaction'])
         self.assertEqual(sealed['manifest']['host_state'], 'SEALED')
 
@@ -108,11 +113,36 @@ class OperatorControls(unittest.TestCase):
         self.assertEqual(manifest['derived_prefix_bytes'], 0)
         self.assertEqual(self.cli('resume')['status'], 'READY')
 
+    def test_history_timestamp_uses_old_metadata_not_file_mtime(self):
+        cases = [
+            ('report', {'host_seal':'2025-02-03T04:05:06Z','host_start':'2025-02-03T01:02:03Z'}, '2025-02-03T04:05:06Z', 'host_seal'),
+            ('report', {'host_start':'2024-01-02T03:04:05Z'}, '2024-01-02T03:04:05Z', 'host_start'),
+            ('abort', {'host_closed':'2023-03-04T05:06:07Z'}, '2023-03-04T05:06:07Z', 'host_closed'),
+            ('report', {'description':'"host_seal":"2000-01-01T00:00:00Z"', 'nested':{'host_seal':'2001-01-01T00:00:00Z'}}, 'unknown', 'unknown'),
+            ('report', {'host_seal':'not a timestamp'}, 'unknown', 'unknown'),
+            ('report', None, 'unknown', 'unknown'),
+        ]
+        expected = {}
+        for index,(kind,metadata,stamp,source) in enumerate(cases):
+            ident = f'{index:032x}'
+            folder = self.root/'.spool/LP01'/('transactions' if kind=='report' else 'actions')/ident
+            folder.mkdir(parents=True)
+            if metadata is not None:
+                path=folder/('manifest.json' if kind=='report' else 'action.json')
+                path.write_text(json.dumps(metadata,indent=2));os.utime(path,(1,1))
+            expected[f'{kind}-{ident}']=(stamp,source)
+        jobs=self.cli('list')['jobs']
+        self.assertEqual(len(jobs),len(cases))
+        for item in jobs:
+            self.assertEqual((item['timestamp'],item['timestamp_source']),expected[item['job']])
+
     def test_history_pagination_and_inquiry_validation(self):
         tokens = {self.cli('abort', 'close', 'empty administrative close')['job'] for _ in range(34)}
         first = self.cli('list')
         self.assertEqual(len(first['jobs']), 32)
         self.assertTrue(first['next'])
+        for item in first['jobs']:
+            self.assertRegex(item['timestamp'], r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
         second = self.cli('list', first['next'])
         self.assertEqual(len(second['jobs']), 2)
         self.assertFalse(second['next'])

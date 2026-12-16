@@ -96,6 +96,11 @@ class PlainNative(unittest.TestCase):
         self.h.start(b'TUI\r\f');p,fd=self.open_tui()
         self.h.screen(fd,b'Plain/operator cuts:');os.write(fd,b'r')
         self.h.wait(lambda:self.h.request()['native']['cuts']==1)
+        item=self.h.request('LIST')['jobs'][0]
+        self.assertRegex(item['timestamp'],r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
+        os.write(fd,b'h');self.h.screen(fd,b'After job token');os.write(fd,b'\n')
+        self.h.screen(fd,item['timestamp'].encode())
+        os.write(fd,b'q');self.h.screen(fd,b'Plain/operator cuts:')
         os.write(fd,b'q');self.assertEqual(p.wait(timeout=5),0)
     def test_native_tui_named_cut_without_quiet_dialog(self):
         self.h.start(b'named');p,fd=self.open_tui();self.h.screen(fd,b'Plain/operator cuts:')

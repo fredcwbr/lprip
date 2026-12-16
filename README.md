@@ -1,16 +1,18 @@
 # lprip — standalone C multi-LP spooler prototype
 
-**Version 0.4.0-plain-operator · December 16, 2026**
+**Version 0.4.1-history-time · December 16, 2026**
 
 Project author/direction: **Frederico Carlos Wilhelms**. Implementation and documentation assistance: **Academia Co-scientist / Academia.edu, GPT-6.1 Sol**, remote headless Linux.
 
 ## Status: passive plain LP01 checkpoint; operator cuts
 
+History now shows each job's recorded timestamp in UTC: report `host_seal`, abort `host_closed`, or older report `host_start` when seal time is absent. Missing/unreadable timestamps show `unknown`; file modification times are not used. The LIST API adds `timestamp`/`timestamp_source`, without changing job tokens, ordering or pagination. Existing manifests are read only; no migration or capture behavior change.
+
 The author clarified the interim scope at12:19UTC: standard plain LP01, passive column1 SPACE insertion except existing leading VT/FF, no CR/VT/FF interpretation in the sidecar, no automatic report cuts, and knowingly lossy output accepted. Consistency and low-level driver work wait until catalog recovery AND Y2K are in place. **Managed input now defaults to plain.** See [deployment/PLAIN.md](deployment/PLAIN.md). `lpnative serve` / `lpnative tui` alias the existing owning service/UI; plain TUI cuts have no QUIET dialog. An explicit normalized mode preserves the earlier behavior.
 
-The preceding managed revision rebuilt successfully on alpha with all reported suites passing and no persistent service started. This new passive revision is separately cloud-tested; no alpha activation is implied. The stricter handover text below describes the previous normalized workflow, not a prerequisite for the accepted lossy plain checkpoint.
+The passive0.4.0 revision was installed/rebuilt and passed all reported host suites on alpha, confirmed by the author at13:42UTC; the installer started no persistent service. This0.4.1 history-only update is separately cloud-tested, not yet installed on alpha. The stricter handover text below describes the previous normalized workflow, not a prerequisite for the accepted lossy plain checkpoint.
 
-The Dec15 baseline captured a real SYS300 log, published it and rendered the author-approved 1403-style PDF (project records16/17). This Dec16 revision integrates native lifecycle and byte-fenced CLI/ncurses cuts behind `lprip serve`; it is cloud-tested, not yet accepted on alpha. Read [deployment/MANAGED.md](deployment/MANAGED.md) for explicit source ENV, quiet confirmation, safe host-only handover, HOLD/RESUME and the corrected sealed-report PDF helper. **SIM990/LPDSR driver work remains deferred pending catalog recovery.** Do not replace executables while the older host service is running.
+The Dec15 baseline captured a real SYS300 log, published it and rendered the author-approved 1403-style PDF (project records16/17). Serve integrates native lifecycle and CLI/ncurses cuts. Read [deployment/PLAIN.md](deployment/PLAIN.md) for the current passive/operator workflow; [deployment/MANAGED.md](deployment/MANAGED.md) retains architecture and legacy normalized guidance. **SIM990/LPDSR and consistency work remain deferred until catalog recovery AND Y2K.** Do not replace executables while the host service is running.
 
 This directory is the single Git project for the new independent accessory. It contains:
 

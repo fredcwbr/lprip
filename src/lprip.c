@@ -31,7 +31,7 @@
 #include <ncurses.h>
 #include <openssl/evp.h>
 
-#define VERSION "0.4.0-plain-operator"
+#define VERSION "0.4.1-history-time"
 #define MAXLP 16
 #define RECORD_LIMIT (1024u*1024u)
 static volatile sig_atomic_t stopping;
@@ -396,6 +396,48 @@ static void inquire_job(worker *w,const char *token,char *out,size_t cap) {
     contents[length]=0;
     if(format(out,cap,"{\"status\":\"JOB\",\"job\":\"%s\",\"ready_present\":%s,\"closed_through\":%" PRIu64 ",\"published_through\":%" PRIu64 ",\"manifest\":%s}\n",token,present?"true":"false",w->start,w->published,contents))snprintf(out,cap,"{\"status\":\"ERROR\",\"error\":\"REPLY_TOO_LARGE\"}\n");
 }
+/* Read recorded UTC metadata, never inode times. Scan top-level JSON strings
+ * only: escaped descriptions or nested fields must not impersonate a key. */
+static int manifest_time(const char *json,const char *key,char stamp[21]) {
+    int depth=0;size_t keylen=strlen(key);
+    for(const char *p=json;*p;){
+        if(*p=='{'||*p=='['){depth++;p++;continue;}
+        if(*p=='}'||*p==']'){depth--;p++;continue;}
+        if(*p!='\"'){p++;continue;}
+        const char *start=++p;
+        while(*p&&*p!='\"'){if(*p=='\\'&&p[1])p++;p++;}
+        if(!*p)return 0;
+        size_t length=(size_t)(p-start);p++;
+        if(depth!=1||length!=keylen||memcmp(start,key,keylen))continue;
+        const char *value=p;while(isspace((unsigned char)*value))value++;
+        if(*value++!=':')continue;
+        while(isspace((unsigned char)*value))value++;
+        if(*value++!='\"'||strlen(value)<21||value[20]!='\"')continue;
+        int valid=1;
+        for(size_t i=0;i<20;i++){
+            char punctuation=i==4||i==7?'-':i==10?'T':i==13||i==16?':':i==19?'Z':0;
+            if(punctuation?value[i]!=punctuation:!isdigit((unsigned char)value[i]))valid=0;
+        }
+        if(valid){memcpy(stamp,value,20);stamp[20]=0;return 1;}
+    }
+    return 0;
+}
+static void job_time(int dir,const char *token,char stamp[21],const char **source) {
+    strcpy(stamp,"unknown");*source="unknown";
+    const char *directory,*file;if(dir<0||!job_token(token,&directory,&file))return;
+    int fd=openat(dir,file,O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC);if(fd<0)return;
+    struct stat st;char json[8192];size_t used=0;int bad=fstat(fd,&st);
+    if(!bad&&(!S_ISREG(st.st_mode)||st.st_size<1||(uint64_t)st.st_size>=sizeof json))bad=1;
+    while(!bad&&used<(size_t)st.st_size){
+        ssize_t n=read(fd,json+used,(size_t)st.st_size-used);
+        if(n<0&&errno==EINTR)continue;
+        if(n<=0){bad=1;break;}used+=(size_t)n;
+    }
+    close(fd);if(bad||memchr(json,0,used))return;json[used]=0;
+    const char *key=!strncmp(token,"abort-",6)?"host_closed":"host_seal";
+    if(manifest_time(json,key,stamp))*source=key;
+    else if(!strncmp(token,"report-",7)&&manifest_time(json,"host_start",stamp))*source="host_start";
+}
 static void list_jobs(worker *w,const char *after,char *out,size_t cap) {
     const char *unused_dir,*unused_file;
     if(*after&&!job_token(after,&unused_dir,&unused_file)){snprintf(out,cap,"{\"status\":\"ERROR\",\"error\":\"BAD_CURSOR\"}\n");return;}
@@ -425,8 +467,9 @@ static void list_jobs(worker *w,const char *after,char *out,size_t cap) {
     for(size_t i=0;i<count;i++){
         int dir=job_open(w,jobs[i]);struct stat st;
         int present=dir>=0&&!fstatat(dir,"READY",&st,AT_SYMLINK_NOFOLLOW)&&S_ISREG(st.st_mode);
+        char stamp[21];const char *source;job_time(dir,jobs[i],stamp,&source);
         if(dir>=0)close(dir);
-        n=snprintf(out+used,cap-used,"%s{\"job\":\"%s\",\"ready_present\":%s}",i?",\n":"",jobs[i],present?"true":"false");
+        n=snprintf(out+used,cap-used,"%s{\"timestamp\":\"%s\",\"job\":\"%s\",\"ready_present\":%s,\"timestamp_source\":\"%s\"}",i?",\n":"",stamp,jobs[i],present?"true":"false",source);
         if(n<0||(size_t)n>=cap-used)return;
         used+=(size_t)n;
     }
@@ -549,7 +592,7 @@ static int ids_parse(const char *list,char ids[MAXLP][17]) {
         strcpy(ids[count++],s);
     }return count?count:-1;
 }
-static void tui_view(const char *text) {
+static void tui_view(const char *text,const char *title) {
     size_t top=0,length=strlen(text);
     for(;;){
         int width=COLS>2?COLS-1:1,rows=LINES>4?LINES-3:1;
@@ -560,7 +603,7 @@ static void tui_view(const char *text) {
             ends[lines++]=pos;if(pos<length&&text[pos]=='\n')pos++;
         }
         if(top>=lines)top=lines?lines-1:0;
-        erase();mvprintw(0,0,"Host job inquiry | j/k scroll | q return");
+        erase();mvprintw(0,0,"%s | j/k scroll | q return",title);
         for(int row=0;row<rows&&top+(size_t)row<lines;row++){
             size_t at=top+(size_t)row;
             mvaddnstr(row+2,0,text+starts[at],(int)(ends[at]-starts[at]));
@@ -607,7 +650,7 @@ static int tui(const char *root,char ids[MAXLP][17],int count) {
             }
             if(send){
                 if(request(root,ids[selected],command,reply,sizeof reply))snprintf(message,sizeof message,"request failed: %s",strerror(errno));
-                else if(key=='h'||key=='i')tui_view(reply);
+                else if(key=='h'||key=='i')tui_view(reply,key=='h'?"Job history | timestamps UTC":"Host job inquiry");
                 else printable(message,sizeof message,reply);
             }else strcpy(message,"ABORT CLOSE canceled");
         }
