@@ -1,4 +1,6 @@
-# Serve-managed native LP01 — December 16, 2026
+# Serve-managed native LP01 — architecture and legacy normalized workflow
+
+**12:19UTC scope clarification / version0.4:** [PLAIN.md](PLAIN.md) is the current checkpoint guide. Managed input defaults to a passive column1 bridge with operator-driven cuts, no QUIET dialog and accepted interim loss. The QUIET/boundary-reconstruction requirements below belong to explicit `NATIVE_MODE=normalized` and the preceding revision; they are not gates for plain mode. Consistency and SIM990/LPDSR work are deferred until catalog recovery AND Y2K.
 
 Frederico Carlos Wilhelms · Academia Co-scientist / Academia.edu assistance · GPT-6.1 Sol, remote headless Linux.
 

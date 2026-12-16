@@ -131,7 +131,7 @@ if not hasattr(fpdf.FPDF, 'polygon'):
 print('Renderer dependencies:', fpdf.__version__, fontTools.__version__, PIL.__version__, pypdf.__version__)
 PY
 python3 -m unittest discover -s "$workspace/lprip/deployment" -p test_runtime_guard.py -v
-make -C "$workspace/lprip" test test-operator test-native test-managed test-pdf-helper BUILD="$scratch/build/lprip"
+make -C "$workspace/lprip" test test-operator test-native test-managed test-plain test-pdf-helper BUILD="$scratch/build/lprip"
 make -C "$workspace/prt1403" -f Makefile.sim990 test BUILD="$scratch/build/prt1403" PYTHON="$python"
 
 if [[ ! -e "$workspace/config.env" && ! -L "$workspace/config.env" ]]; then
@@ -150,7 +150,7 @@ if [[ ! -e "$workspace/config.env" && ! -L "$workspace/config.env" ]]; then
           "LPRIP_DESCRIPTION='Local virtual-printer output'" \
           '# Native capture disabled until an explicit current source/start policy is chosen.' \
           '# LPRIP_LP01_NATIVE_SOURCE=/absolute/private/regular/lp01.out' \
-          '# LPRIP_LP01_NATIVE_FROM=end' '# LPRIP_LP01_NATIVE_QUIET=1'
+          '# LPRIP_LP01_NATIVE_FROM=end' '# LPRIP_LP01_NATIVE_MODE=plain'
 
     } > "$workspace/config.env"
     {
@@ -197,8 +197,8 @@ else
     [[ ! -L "$workspace/bin/cvtpdf" ]] && grep -q '^# spoolripper sealed PDF helper v1$' "$workspace/bin/cvtpdf" || fail 'existing cvtpdf launcher unrecognized; not overwritten'
 fi
 printf '\nREADY: checks passed. No persistent service started.\n'
-printf 'Managed native service and safe handover: %s/lprip/deployment/MANAGED.md\n' "$workspace"
+printf 'Passive plain LP01 / operator-cut guide: %s/lprip/deployment/PLAIN.md\n' "$workspace"
 printf 'Standalone legacy sidecar guide: %s/lprip/deployment/NATIVE.md (do not run beside managed mode)\n' "$workspace"
 printf 'Source/config: %s\nBuild/download: %s\nRETAINED runtime: %s\nDisposable fixtures: %s\n' "$workspace" "$scratch" "$runtime" "$test_tmp"
-printf 'Start collector: %q serve\nSeparate terminal: %q tui\n' "$workspace/bin/lprip" "$workspace/bin/lprip"
+printf 'Native (configure current source/start policy first): %q serve\nSeparate terminal: %q tui\n' "$workspace/bin/lpnative" "$workspace/bin/lpnative"
 printf 'Old workspace/spool and all accepted LP01 files were left untouched. No data migration performed.\n'

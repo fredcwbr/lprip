@@ -1,10 +1,14 @@
 # lprip — standalone C multi-LP spooler prototype
 
-**Version 0.3.0-native-service · December 16, 2026**
+**Version 0.4.0-plain-operator · December 16, 2026**
 
 Project author/direction: **Frederico Carlos Wilhelms**. Implementation and documentation assistance: **Academia Co-scientist / Academia.edu, GPT-6.1 Sol**, remote headless Linux.
 
-## Status: serve-managed native LP01 correction; alpha deployment pending
+## Status: passive plain LP01 checkpoint; operator cuts
+
+The author clarified the interim scope at12:19UTC: standard plain LP01, passive column1 SPACE insertion except existing leading VT/FF, no CR/VT/FF interpretation in the sidecar, no automatic report cuts, and knowingly lossy output accepted. Consistency and low-level driver work wait until catalog recovery AND Y2K are in place. **Managed input now defaults to plain.** See [deployment/PLAIN.md](deployment/PLAIN.md). `lpnative serve` / `lpnative tui` alias the existing owning service/UI; plain TUI cuts have no QUIET dialog. An explicit normalized mode preserves the earlier behavior.
+
+The preceding managed revision rebuilt successfully on alpha with all reported suites passing and no persistent service started. This new passive revision is separately cloud-tested; no alpha activation is implied. The stricter handover text below describes the previous normalized workflow, not a prerequisite for the accepted lossy plain checkpoint.
 
 The Dec15 baseline captured a real SYS300 log, published it and rendered the author-approved 1403-style PDF (project records16/17). This Dec16 revision integrates native lifecycle and byte-fenced CLI/ncurses cuts behind `lprip serve`; it is cloud-tested, not yet accepted on alpha. Read [deployment/MANAGED.md](deployment/MANAGED.md) for explicit source ENV, quiet confirmation, safe host-only handover, HOLD/RESUME and the corrected sealed-report PDF helper. **SIM990/LPDSR driver work remains deferred pending catalog recovery.** Do not replace executables while the older host service is running.
 
@@ -46,7 +50,7 @@ From this directory:
 
 ```sh
 make
-make test test-operator test-native test-managed test-pdf-helper
+make test test-operator test-native test-managed test-plain test-pdf-helper
 ```
 
 To keep generated binaries outside the project:

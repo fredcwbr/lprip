@@ -5,6 +5,9 @@ static int fail(ln_parser *p,const char *error) {p->error=error;return -1;}
 void ln_init(ln_parser *p,size_t limit,ln_emit_fn emit,void *context) {
     memset(p,0,sizeof *p);p->limit=limit;p->emit=emit;p->context=context;
 }
+void ln_init_plain(ln_parser *p,size_t limit,ln_emit_fn emit,void *context) {
+    ln_init(p,limit,emit,context);p->plain=1;
+}
 void ln_destroy(ln_parser *p) {free(p->line);p->line=NULL;}
 static int append(ln_parser *p,unsigned char c) {
     if(p->length==p->limit)return fail(p,"NATIVE_RECORD_TOO_LARGE");
@@ -16,13 +19,20 @@ static int append(ln_parser *p,unsigned char c) {
     p->line[p->length++]=c;return 0;
 }
 static int line(ln_parser *p,int synthetic) {
-    if(p->emit(p->context,p->page?11:32,p->line,p->length))return fail(p,"NATIVE_SINK_ERROR");
+    unsigned char cc=p->page?11:32;const unsigned char *data=p->line;size_t n=p->length;
+    if(p->plain){cc=32;if(n&&(data[0]==11||data[0]==12)){cc=data[0];data++;n--;}}
+    if(p->emit(p->context,cc,data,n))return fail(p,"NATIVE_SINK_ERROR");
     p->records++;p->inserted_lf+=(unsigned)synthetic;p->length=0;p->page=0;return 0;
 }
 int ln_feed(ln_parser *p,const unsigned char *data,size_t n) {
     if(p->error)return -1;
     for(size_t i=0;i<n;i++){
         unsigned char c=data[i];
+        if(p->plain){
+            if(c==10){if(line(p,0))return -1;}
+            else if(append(p,c))return -1;
+            continue;
+        }
         if(p->cr){p->cr=0;
             if(c==10||c==12)p->folded_cr++;
             else if(append(p,13))return -1;

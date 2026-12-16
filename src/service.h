@@ -5,7 +5,7 @@
 #define LPRIP_SERVICE_H
 #include <signal.h>
 typedef struct {
-    const char *source,*from;
+    const char *source,*from,*mode;
     int quiet;
 } lp_native_config;
 typedef void (*lp_worker_start)(int,const char *,const char *,int);

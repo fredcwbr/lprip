@@ -4,6 +4,7 @@ validation. No guest execution or collector collision/crash/recovery tests.
 Frederico Carlos Wilhelms; Academia Co-scientist / Academia.edu; GPT-6.1 Sol.
 """
 import os
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -76,6 +77,17 @@ cat "${@: -1}" >> "$6"
     def test_evc_zero_disables_viewer(self):
         self.env['EVC']='0';self.call('sample.lst')
         self.assertFalse((self.root/'viewer.log').exists())
+    def test_plain_manifest_selects_consumer_flag(self):
+        Path(str(self.report)+'.json').write_text(json.dumps({'wire_protocol':'native-plain/1'}))
+        self.tool('sim990_1403_filter','#!/bin/bash\n[[ $1 == --native-plain ]] || exit 12\ncat\n')
+        self.call('sample.lst');self.assertTrue(self.pdf.exists())
+    def test_explicit_plain_flag_for_saved_wire(self):
+        self.tool('sim990_1403_filter','#!/bin/bash\n[[ $1 == --native-plain ]] || exit 12\ncat\n')
+        self.call('--native-plain','sample.lst');self.assertTrue(self.pdf.exists())
+    def test_unknown_protocol_is_refused_before_outputs(self):
+        Path(str(self.report)+'.json').write_text(json.dumps({'wire_protocol':'unknown'}))
+        self.assertNotEqual(self.call('sample.lst',good=False).returncode,0)
+        self.assertFalse(self.pdf.exists())
     def test_date_and_boolean_validation(self):
         self.env['DT']='bad-date';self.assertNotEqual(self.call('sample.lst',good=False).returncode,0)
         self.env['EVC']='anything';self.assertNotEqual(self.call('sample.lst',good=False).returncode,0)

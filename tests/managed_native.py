@@ -30,7 +30,7 @@ class ManagedNative(unittest.TestCase):
         self.source.write_bytes(b'')
         self.env = {k:v for k,v in os.environ.items() if not k.startswith('LPRIP_')}
         self.env.update(LPRIP_LP01_NATIVE_SOURCE=str(self.source),
-                        LPRIP_LP01_NATIVE_FROM='beginning',
+                        LPRIP_LP01_NATIVE_FROM='beginning',LPRIP_LP01_NATIVE_MODE='normalized',
                         LPRIP_LP01_FILENAME='native-{printer}-NNNNNN-XXXXXX')
         self.process = None
         self.addCleanup(self.stop)

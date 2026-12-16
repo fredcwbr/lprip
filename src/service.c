@@ -60,9 +60,12 @@ static void error(char *out,size_t cap,const char *why) {snprintf(out,cap,"{\"st
 static int is_status(const char *command) {
     return !strcmp(command,"STATUS")||!strcmp(command,"INQUIRE")||!strcmp(command,"INQUIRE\t");
 }
-static void route(const char *root,char *command,int native_interface,char *out,size_t cap) {
+static int verb_is(const char *command,const char *verb) {
+    size_t n=strlen(verb);return !strncmp(command,verb,n)&&(!command[n]||command[n]=='\t');
+}
+static void route(const char *root,char *command,int native_interface,int plain,char *out,size_t cap) {
     if(native_interface){
-        if(strcmp(command,"STATUS")&&strncmp(command,"FINISH QUIET",12)&&strncmp(command,"ABORT CLOSE QUIET",17)&&strcmp(command,"RESUME")){
+        if(strcmp(command,"STATUS")&&!verb_is(command,"FINISH QUIET")&&!verb_is(command,"ABORT CLOSE QUIET")&&strcmp(command,"RESUME")&&!(plain&&(verb_is(command,"FINISH")||verb_is(command,"ABORT CLOSE")))){
             error(out,cap,!strcmp(command,"STOP")?"MANAGED_BY_LPRIP_SERVE_STOP_SERVER_INSTEAD":"UNKNOWN_OR_UNCONFIRMED_NATIVE_COMMAND");return;
         }
         char request[2048];int n=snprintf(request,sizeof request,"%s\n",command);
@@ -90,7 +93,8 @@ static void route(const char *root,char *command,int native_interface,char *out,
     else if(!strcmp(command,"ABORT CLOSE QUIET"))verb="ABORT CLOSE QUIET";
     else if(!strcmp(command,"RESUME"))verb="RESUME";
     else if(!strcmp(command,"RIP")||!strcmp(command,"FINISH")||!strcmp(command,"COMPLETE")||!strcmp(command,"ABORT CLOSE")){
-        error(out,cap,"NATIVE_QUIET_CONFIRMATION_REQUIRED");return;
+        if(!plain){error(out,cap,"NATIVE_QUIET_CONFIRMATION_REQUIRED");return;}
+        verb=!strcmp(command,"ABORT CLOSE")?"ABORT CLOSE":"FINISH";
     }
     char request[2048];
     if(verb){
@@ -103,7 +107,7 @@ static void route(const char *root,char *command,int native_interface,char *out,
         if(rpc(root,"collector-LP01",request,out,cap,3))error(out,cap,"COLLECTOR_UNAVAILABLE");
     }else error(out,cap,"UNKNOWN_COMMAND");
 }
-static void client(const char *root,int fd,int native_interface) {
+static void client(const char *root,int fd,int native_interface,int plain) {
     struct ucred peer;socklen_t size=sizeof peer;
     if(getsockopt(fd,SOL_SOCKET,SO_PEERCRED,&peer,&size)||peer.uid!=getuid()){close(fd);return;}
     struct timeval tv={.tv_sec=3};setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&tv,sizeof tv);setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&tv,sizeof tv);
@@ -115,7 +119,7 @@ static void client(const char *root,int fd,int native_interface) {
         if(memchr(command,'\n',used)){complete=1;break;}}
     command[used]=0;
     if(!complete||memchr(command,0,used))error(reply,sizeof reply,"BAD_REQUEST");
-    else {*strchr(command,'\n')=0;route(root,command,native_interface,reply,sizeof reply);}
+    else {*strchr(command,'\n')=0;route(root,command,native_interface,plain,reply,sizeof reply);}
     putall(fd,reply,strlen(reply));close(fd);
 }
 static int wait_ready(const char *root,const char *id,const char *state,pid_t *pid,volatile sig_atomic_t *stop) {
@@ -130,12 +134,12 @@ static int wait_ready(const char *root,const char *id,const char *state,pid_t *p
 int lp_service_run(int rootfd,const char *root,char ids[][17],int count,
                    const lp_native_config *native,lp_worker_start worker,
                    volatile sig_atomic_t *stop) {
-    int managed=native->source&&*native->source,has_lp01=0,failed=0,owner=-1;
+    int managed=native->source&&*native->source,plain=native->mode&&!strcmp(native->mode,"plain"),has_lp01=0,failed=0,owner=-1;
     int listener[2]={-1,-1};char public_path[2][108],exe[PATH_MAX];pid_t children[CHILDREN]={0};
     for(int i=0;i<count;i++)if(!strcmp(ids[i],"LP01"))has_lp01=1;
     if(managed){
-        if(!has_lp01||*native->source!='/'||!native->from||(strcmp(native->from,"beginning")&&strcmp(native->from,"end"))||(!strcmp(native->from,"end")&&!native->quiet)){
-            fprintf(stderr,"native service requires LP01, absolute source, explicit from=beginning|end; end also requires --quiet or LPRIP_LP01_NATIVE_QUIET=1\n");return 2;
+        if(!has_lp01||*native->source!='/'||!native->from||(!plain&&strcmp(native->mode,"normalized"))||(strcmp(native->from,"beginning")&&strcmp(native->from,"end"))||(!plain&&!strcmp(native->from,"end")&&!native->quiet)){
+            fprintf(stderr,"native service requires LP01, absolute source, mode=plain|normalized, explicit from=beginning|end; normalized end-start also requires QUIET\n");return 2;
         }
         ssize_t n=readlink("/proc/self/exe",exe,sizeof exe-1);
         if(n<0||(size_t)n>=sizeof exe-1)return 1;
@@ -155,7 +159,7 @@ int lp_service_run(int rootfd,const char *root,char ids[][17],int count,
     for(int i=0;i<count;i++){
         children[i]=fork();
         if(children[i]<0){children[i]=0;failed=1;goto done;}
-        if(!children[i])worker(rootfd,root,ids[i],managed&&!strcmp(ids[i],"LP01"));
+        if(!children[i])worker(rootfd,root,ids[i],managed&&!strcmp(ids[i],"LP01")?(plain?2:1):0);
     }
     if(managed){
         int i=0;while(strcmp(ids[i],"LP01"))i++;
@@ -163,13 +167,13 @@ int lp_service_run(int rootfd,const char *root,char ids[][17],int count,
         children[count]=fork();
         if(children[count]<0){children[count]=0;failed=1;goto done;}
         if(!children[count]){
-            if(native->quiet)execl(exe,exe,"run","--managed","--root",root,"--source",native->source,"--from",native->from,"--quiet",(char *)NULL);
-            else execl(exe,exe,"run","--managed","--root",root,"--source",native->source,"--from",native->from,(char *)NULL);
+            if(native->quiet)execl(exe,exe,"run","--managed","--root",root,"--source",native->source,"--from",native->from,"--mode",native->mode,"--quiet",(char *)NULL);
+            else execl(exe,exe,"run","--managed","--root",root,"--source",native->source,"--from",native->from,"--mode",native->mode,(char *)NULL);
             perror("exec native adapter");_exit(127);
         }
         if(wait_ready(root,"adapter-LP01","\"status\":\"FOLLOWING\"",&children[count],stop)){fprintf(stderr,"native adapter failed/not FOLLOWING\n");failed=1;goto done;}
         for(int j=0;j<2;j++)if((listener[j]=listen_at(public_path[j]))<0){perror("native public endpoint (existing endpoint not removed)");failed=1;goto done;}
-        fprintf(stderr,"LP01 native adapter managed by lprip serve; cuts require QUIET confirmation\n");
+        fprintf(stderr,"LP01 native adapter managed by lprip serve; %s\n",plain?"plain column-1 input, operator cuts only":"normalized input, cuts require QUIET confirmation");
     }
     while(!*stop){
         int active=0;
@@ -181,7 +185,7 @@ int lp_service_run(int rootfd,const char *root,char ids[][17],int count,
         struct pollfd p[2]={{.fd=listener[0],.events=POLLIN},{.fd=listener[1],.events=POLLIN}};
         int n=poll(p,2,100);
         if(n<0&&errno!=EINTR){failed=1;break;}
-        for(int j=0;j<2;j++)if(p[j].revents&POLLIN){int fd=accept4(listener[j],NULL,NULL,SOCK_CLOEXEC);if(fd>=0)client(root,fd,j);}
+        for(int j=0;j<2;j++)if(p[j].revents&POLLIN){int fd=accept4(listener[j],NULL,NULL,SOCK_CLOEXEC);if(fd>=0)client(root,fd,j,plain);}
     }
 done:
     /* Adapter first: stop following and retain its pending tail; never seal on

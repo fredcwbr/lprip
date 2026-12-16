@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0-plain-operator — December 16, 2026
+
+- Adopt the author's12:19 clarified checkpoint: standard plain LP01 and deliberately lossy operator-managed reporting; defer consistency and SIM990/LPDSR work until catalog recovery AND Y2K.
+- Managed default `NATIVE_MODE=plain`: LF framing only; prepend SPACE unless first byte already VT/FF; preserve CR/interior controls verbatim, no CRLF folding, page counting, FF splitting/translation or EOJ interpretation in the sidecar. EOF does not flush; explicit cut may terminate a partial line with one LF.
+- Plain collector accepts leading FF/VT pagination and disables reserved six-FF automatic EOJ. Preserve this mode after ABORT/resume. Label manifests `wire_protocol=native-plain/1`. Other FIFO v1 channels are unchanged.
+- Plain CLI/TUI cuts are manual and need no QUIET dialog/attestation or caught-up/quiet-source proof. The forwarded current prefix still receives an internal collector delivery acknowledgment, not a guest/consistency guarantee. Explicit normalized mode retains the previous behavior/tests.
+- Add `lpnative serve` and `lpnative tui` aliases to the same owning lprip service/UI. Native serve requires a source; explicit beginning/end is still the operator's selection, not recovery.
+- Updated sealed PDF helper reads protocol metadata and selects the companion C filter's `--native-plain` mode; no six-FF renderer separators in plain mode. Python prt1403 renderer/fonts/paper options are untouched. Explicit flag supports saved plain wire.
+- Add8 passive fixtures/316 split placements+2 bounds/sink checks,10 plain process checks incl2 real ncurses workflows; preserve normalized regressions. Converter14 and filter17/PDF10 checks. Commit summaries record strict/UBSan and actual pipeline/deployment checks actually run; no native-driver, crash/replay/consistency acceptance.
+
 ## 0.3.0-native-service — December 16, 2026
 
 - `lprip serve` owns the C `lpnative`0.2 backend for an explicitly selected regular LP01 source/start policy. Two public control endpoints proxy to independent collector/adapter backends, avoiding a collector/adapter fence deadlock. No standalone follower is needed in managed mode; other host channels remain independent.

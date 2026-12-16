@@ -153,7 +153,8 @@ class NativeSidecar(unittest.TestCase):
     def test_finish_attestation_required_and_stop_never_seals(self):
         self.start(b'partial')
         rejected = self.call('finish', good=False)
-        self.assertEqual(rejected.returncode, 2)
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn('NORMALIZED_MODE_REQUIRES_QUIET', rejected.stdout)
         state = self.status()
         self.stop()
         self.assertEqual(self.collector.command('LP01')['published'], 0)

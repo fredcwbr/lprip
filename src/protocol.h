@@ -18,6 +18,8 @@ typedef struct {
     lp_end_fn on_end;
     void *context;
     const char *error;
+    /* Plain native: leading VT/FF are page controls; never automatic EOJ. */
+    int plain_native;
 } lp_parser;
 void lp_parser_init(lp_parser *, size_t, uint64_t, lp_record_fn, lp_end_fn, void *);
 void lp_parser_destroy(lp_parser *);

@@ -17,10 +17,10 @@ int lp_parser_feed(lp_parser *p, const unsigned char *data, size_t n) {
         p->offset++;
         if (data[i]=='\n') {
             int result;
-            if (p->length==sizeof marker && !memcmp(p->record,marker,sizeof marker))
+            if (!p->plain_native && p->length==sizeof marker && !memcmp(p->record,marker,sizeof marker))
                 result=p->on_end(p->context,p->offset);
             else {
-                if (!p->length || (p->record[0]!=' ' && p->record[0]!=11))
+                if (!p->length || (p->record[0]!=' ' && p->record[0]!=11 && !(p->plain_native && p->record[0]==12)))
                     return fail(p,"INVALID_CONTROL_RECORD");
                 result=p->on_record(p->context,p->record[0],p->record+1,p->length-1,p->offset);
             }
