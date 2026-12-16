@@ -10,6 +10,8 @@
 - Updated sealed PDF helper reads protocol metadata and selects the companion C filter's `--native-plain` mode; no six-FF renderer separators in plain mode. Python prt1403 renderer/fonts/paper options are untouched. Explicit flag supports saved plain wire.
 - Add8 passive fixtures/316 split placements+2 bounds/sink checks,10 plain process checks incl2 real ncurses workflows; preserve normalized regressions. Converter14 and filter17/PDF10 checks. Commit summaries record strict/UBSan and actual pipeline/deployment checks actually run; no native-driver, crash/replay/consistency acceptance.
 
+Validation completion for0.4: two guarded installer/rebuild runs in paired disposable Git clones preserved config, every launcher, unrelated untracked notes and a user-owned runtime cvtpdf.sh sentinel. The installed native serve alias/manual cut/manifest-selected converter produced a real prt1403 PDF; live-service rebuild was refused before client replacement, leaving the service usable. This was sandbox `/tmp` on `/dev/vdb` ext4, not alpha deployment/live-print acceptance. Strict+UBSan suites, mount14 and actual synthetic six-page PDF pipeline passed. No simulator, attachment, media or existing user/archive/report was changed.
+
 ## 0.3.0-native-service — December 16, 2026
 
 - `lprip serve` owns the C `lpnative`0.2 backend for an explicitly selected regular LP01 source/start policy. Two public control endpoints proxy to independent collector/adapter backends, avoiding a collector/adapter fence deadlock. No standalone follower is needed in managed mode; other host channels remain independent.
