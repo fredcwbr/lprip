@@ -101,10 +101,10 @@ static void route(const char *root,char *command,int native_interface,int plain,
         int n=snprintf(request,sizeof request,"%s%s%s\n",verb,args?"\t":"",args?args:"");
         if(n<0||(size_t)n>=sizeof request){error(out,cap,"COMMAND_TOO_LONG");return;}
         if(rpc(root,"adapter-LP01",request,out,cap,20))error(out,cap,"NATIVE_REQUEST_UNCERTAIN_INQUIRE_DO_NOT_REPEAT_DISPOSITION");
-    }else if(!strcmp(command,"LIST")||!strcmp(command,"INQUIRE")){
+    }else if(!strcmp(command,"LIST")||!strcmp(command,"INQUIRE")||!strcmp(command,"HISTORY")){
         int n=snprintf(request,sizeof request,"%s%s%s\n",command,args?"\t":"",args?args:"");
         if(n<0||(size_t)n>=sizeof request){error(out,cap,"COMMAND_TOO_LONG");return;}
-        if(rpc(root,"collector-LP01",request,out,cap,3))error(out,cap,"COLLECTOR_UNAVAILABLE");
+        if(rpc(root,"collector-LP01",request,out,cap,!strcmp(command,"HISTORY")?20:3))error(out,cap,"COLLECTOR_UNAVAILABLE");
     }else error(out,cap,"UNKNOWN_COMMAND");
 }
 static void client(const char *root,int fd,int native_interface,int plain) {

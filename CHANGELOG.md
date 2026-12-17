@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0-grouped-history — December 17, 2026
+
+- Group TUI History by recorded UTC date. Default newest dates first, newest jobs first within each date. Independent `d`/`t` toggles reverse groups/within-group times; preferences last for the TUI session and sort changes return to page1.
+- Replace the raw JSON/cursor-prompt History screen with date headings and readable per-job rows. `n` next32 jobs, `b` first page, `r` refresh from page1, `j/k` scroll, `q` back; inquiry remains available from the main screen. Unknown dates are always grouped last; equal timestamps use ascending job-token ties.
+- Add `lprip history --date-order desc|asc --time-order desc|asc [CURSOR]` and HISTORY control verb, proxied through the managed collector. Sort globally before paging using bounded32-row selection per scan; cursors bind both orders plus timestamp/token, including unknown-time pages. Legacy LIST ordering/cursors remain unchanged.
+- Existing recorded cut/creation fields and read-only metadata handling remain; no archived job migration, source/control-byte processing, cut/abort policy, renderer or driver change. Guarded rebuild now includes6 grouped-history tests covering all4 order pairs, multi-page traversal, unknown-date paging, ties, compatibility, malformed cursors, printer isolation, unchanged saved metadata and2 real ncurses navigation/toggle workflows. Existing native ncurses test also exercises managed HISTORY proxying.
+
 ## 0.4.1-history-time — December 16, 2026
 
 - Add each job's recorded UTC timestamp to TUI History and the additive LIST response. Reports use `host_seal` (cut/publication); ABORT CLOSE jobs use `host_closed`. Older reports may fall back to recorded `host_start`; unavailable/unreadable metadata displays `unknown`, never file mtime or the current time.

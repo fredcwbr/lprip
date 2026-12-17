@@ -31,7 +31,7 @@
 #include <ncurses.h>
 #include <openssl/evp.h>
 
-#define VERSION "0.4.1-history-time"
+#define VERSION "0.5.0-grouped-history"
 #define MAXLP 16
 #define RECORD_LIMIT (1024u*1024u)
 static volatile sig_atomic_t stopping;
@@ -398,6 +398,13 @@ static void inquire_job(worker *w,const char *token,char *out,size_t cap) {
 }
 /* Read recorded UTC metadata, never inode times. Scan top-level JSON strings
  * only: escaped descriptions or nested fields must not impersonate a key. */
+static int stamp_shape(const char *value) {
+    for(size_t i=0;i<20;i++){
+        char punctuation=i==4||i==7?'-':i==10?'T':i==13||i==16?':':i==19?'Z':0;
+        if(punctuation?value[i]!=punctuation:!isdigit((unsigned char)value[i]))return 0;
+    }
+    return 1;
+}
 static int manifest_time(const char *json,const char *key,char stamp[21]) {
     int depth=0;size_t keylen=strlen(key);
     for(const char *p=json;*p;){
@@ -413,12 +420,7 @@ static int manifest_time(const char *json,const char *key,char stamp[21]) {
         if(*value++!=':')continue;
         while(isspace((unsigned char)*value))value++;
         if(*value++!='\"'||strlen(value)<21||value[20]!='\"')continue;
-        int valid=1;
-        for(size_t i=0;i<20;i++){
-            char punctuation=i==4||i==7?'-':i==10?'T':i==13||i==16?':':i==19?'Z':0;
-            if(punctuation?value[i]!=punctuation:!isdigit((unsigned char)value[i]))valid=0;
-        }
-        if(valid){memcpy(stamp,value,20);stamp[20]=0;return 1;}
+        if(stamp_shape(value)){memcpy(stamp,value,20);stamp[20]=0;return 1;}
     }
     return 0;
 }
@@ -475,6 +477,89 @@ static void list_jobs(worker *w,const char *after,char *out,size_t cap) {
     }
     snprintf(out+used,cap-used,"\n],\"next\":\"%s\",\"ordering\":\"job_token\"}\n",more&&count?jobs[count-1]:"");
 }
+/* A separate chronological API leaves legacy LIST job-token cursors intact.
+ * Keep only the best 32 rows per scan: history size does not grow memory use. */
+typedef struct {char job[40],stamp[21];const char *source;int ready;} history_row;
+static int order_desc(const char *text) {
+    if(!strcasecmp(text,"desc"))return 1;
+    if(!strcasecmp(text,"asc"))return 0;
+    return -1;
+}
+static int history_cmp(const history_row *a,const history_row *b,int dates,int times) {
+    int known_a=strcmp(a->stamp,"unknown")!=0,known_b=strcmp(b->stamp,"unknown")!=0;
+    if(known_a!=known_b)return known_a?-1:1; /* Unknown dates always last. */
+    if(known_a){
+        int n=strncmp(a->stamp,b->stamp,10);if(n)return dates?-n:n;
+        n=strcmp(a->stamp+11,b->stamp+11);if(n)return times?-n:n;
+    }
+    return strcmp(a->job,b->job); /* Stable tie-break for equal timestamps. */
+}
+static int history_cursor(char *out,size_t cap,const history_row *row,int dates,int times) {
+    int known=strcmp(row->stamp,"unknown")!=0;
+    return format(out,cap,"H1-%c%c-%c-%s-%s",dates?'D':'A',times?'D':'A',known?'K':'U',known?row->stamp:"0000-00-00T00:00:00Z",row->job);
+}
+static int history_after(const char *cursor,history_row *row,int dates,int times) {
+    const char *dir,*file;
+    if(strlen(cursor)<29||strncmp(cursor,"H1-",3)||cursor[3]!=(dates?'D':'A')||cursor[4]!=(times?'D':'A')||cursor[5]!='-'||cursor[7]!='-'||cursor[28]!='-'||!job_token(cursor+29,&dir,&file))return -1;
+    memcpy(row->stamp,cursor+8,20);row->stamp[20]=0;
+    if(cursor[6]=='K'){if(!stamp_shape(row->stamp))return -1;}
+    else if(cursor[6]=='U'&&!strcmp(row->stamp,"0000-00-00T00:00:00Z"))strcpy(row->stamp,"unknown");
+    else return -1;
+    strcpy(row->job,cursor+29);return 0;
+}
+static void history_jobs(worker *w,char *args,char *out,size_t cap) {
+    int dates=1,times=1;const char *cursor="";
+    if(args&&*args){
+        char *t=strchr(args,'\t');if(!t)goto bad_request;*t++=0;
+        char *c=strchr(t,'\t');if(!c)goto bad_request;*c++=0;
+        dates=order_desc(args);times=order_desc(t);cursor=c;
+        if(dates<0||times<0||strchr(cursor,'\t'))goto bad_request;
+    }
+    history_row after={0},rows[32];size_t count=0;int more=0,bad=0;
+    if(*cursor&&history_after(cursor,&after,dates,times)){
+        snprintf(out,cap,"{\"status\":\"ERROR\",\"error\":\"BAD_HISTORY_CURSOR\"}\n");return;
+    }
+    const char *names[]={"actions","transactions"},*prefix[]={"abort","report"};
+    for(size_t kind=0;kind<2;kind++){
+        int fd=openat(w->spoolfd,names[kind],O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+        if(fd<0){if(errno!=ENOENT)bad=1;continue;}
+        DIR *directory=fdopendir(fd);if(!directory){close(fd);bad=1;continue;}
+        for(;;){
+            errno=0;struct dirent *entry=readdir(directory);
+            if(!entry){if(errno)bad=1;break;}
+            if(strlen(entry->d_name)!=32)continue;
+            history_row row={0};const char *dir,*file;
+            if(format(row.job,sizeof row.job,"%s-%s",prefix[kind],entry->d_name)||!job_token(row.job,&dir,&file))continue;
+            struct stat st;if(fstatat(fd,entry->d_name,&st,AT_SYMLINK_NOFOLLOW)||!S_ISDIR(st.st_mode))continue;
+            int job=job_open(w,row.job);job_time(job,row.job,row.stamp,&row.source);
+            row.ready=job>=0&&!fstatat(job,"READY",&st,AT_SYMLINK_NOFOLLOW)&&S_ISREG(st.st_mode);
+            if(job>=0)close(job);
+            if(*cursor&&history_cmp(&row,&after,dates,times)<=0)continue;
+            size_t at=0;while(at<count&&history_cmp(&rows[at],&row,dates,times)<0)at++;
+            if(count==32){more=1;if(at==32)continue;}else count++;
+            for(size_t i=count-1;i>at;i--)rows[i]=rows[i-1];
+            rows[at]=row;
+        }
+        closedir(directory);
+    }
+    if(bad){snprintf(out,cap,"{\"status\":\"ERROR\",\"error\":\"HISTORY_READ_FAILED\"}\n");return;}
+    int n=snprintf(out,cap,"{\"status\":\"HISTORY\",\"printer\":\"%s\",\"grouping\":\"utc_date\",\"date_order\":\"%s\",\"time_order\":\"%s\",\"jobs\":[\n",w->id,dates?"desc":"asc",times?"desc":"asc");
+    if(n<0||(size_t)n>=cap)goto too_large;
+    size_t used=(size_t)n;
+    for(size_t i=0;i<count;i++){
+        history_row *row=&rows[i];char date[11]="unknown";
+        if(strcmp(row->stamp,"unknown")){memcpy(date,row->stamp,10);date[10]=0;}
+        n=snprintf(out+used,cap-used,"%s{\"timestamp\":\"%s\",\"job\":\"%s\",\"ready_present\":%s,\"timestamp_source\":\"%s\",\"date\":\"%s\"}",i?",\n":"",row->stamp,row->job,row->ready?"true":"false",row->source,date);
+        if(n<0||(size_t)n>=cap-used)goto too_large;
+        used+=(size_t)n;
+    }
+    char next[80]="";if(more&&count&&history_cursor(next,sizeof next,&rows[count-1],dates,times))goto too_large;
+    n=snprintf(out+used,cap-used,"\n],\"next\":\"%s\",\"ordering\":\"utc_date_then_time_then_job\"}\n",next);
+    if(n<0||(size_t)n>=cap-used)goto too_large;
+    return;
+ bad_request:snprintf(out,cap,"{\"status\":\"ERROR\",\"error\":\"BAD_HISTORY_ORDER_OR_REQUEST\"}\n");return;
+ too_large:snprintf(out,cap,"{\"status\":\"ERROR\",\"error\":\"HISTORY_REPLY_TOO_LARGE\"}\n");
+}
 static void status(worker *w,char *out,size_t n) {
     char fault[1024];json_string(fault,sizeof fault,w->fault);
     snprintf(out,n,"{\"status\":\"%s\",\"printer\":\"%s\",\"wire_protocol\":\"%s\",\"captured\":%" PRIu64 ",\"parsed\":%" PRIu64 ",\"published\":%" PRIu64 ",\"closed_through\":%" PRIu64 ",\"unresolved_wire_bytes\":%" PRIu64 ",\"held\":%s,\"input_pending\":%s,\"partial_record_bytes\":%zu,\"reports_this_session\":%" PRIu64 ",\"aborts_this_session\":%" PRIu64 ",\"fault\":%s}\n",*w->fault?"FAULT":w->held?"HELD":"READY",w->id,w->plain_native?"native-plain/1":"v1",w->captured,w->parser.offset,w->published,w->start,w->captured-w->start,w->held?"true":"false",input_pending(w)>0?"true":"false",w->parser.length,w->reports,w->aborts,fault);
@@ -494,6 +579,7 @@ static void handle_client(worker *w,int fd) {
         char *args=strchr(b,'\t');if(args)*args++=0;
         if(!strcmp(b,"STATUS")||(!strcmp(b,"INQUIRE")&&(!args||!*args)))status(w,reply,sizeof reply);
         else if(!strcmp(b,"LIST"))list_jobs(w,args?args:"",reply,sizeof reply);
+        else if(!strcmp(b,"HISTORY"))history_jobs(w,args,reply,sizeof reply);
         else if(!strcmp(b,"INQUIRE"))inquire_job(w,args,reply,sizeof reply);
         else if(!strcmp(b,"ABORT CLOSE")||!strcmp(b,"ABORT CLOSE QUIET")){
             if(args&&strlen(args)>512)strcpy(reply,"{\"status\":\"ERROR\",\"error\":\"REASON_TOO_LONG\"}\n");
@@ -592,25 +678,101 @@ static int ids_parse(const char *list,char ids[MAXLP][17]) {
         strcpy(ids[count++],s);
     }return count?count:-1;
 }
+static size_t tui_lines(const char *text,size_t *top,int first_row) {
+    size_t starts[8193],ends[8193],lines=0,pos=0,length=strlen(text);
+    int width=COLS>2?COLS-1:1,rows=LINES>first_row+1?LINES-first_row-1:1;
+    while(pos<length&&lines<8193){
+        starts[lines]=pos;size_t n=0;
+        while(pos<length&&text[pos]!='\n'&&n<(size_t)width){pos++;n++;}
+        ends[lines++]=pos;if(pos<length&&text[pos]=='\n')pos++;
+    }
+    if(*top>=lines)*top=lines?lines-1:0;
+    for(int row=0;row<rows&&*top+(size_t)row<lines;row++){
+        size_t at=*top+(size_t)row;
+        mvaddnstr(row+first_row,0,text+starts[at],(int)(ends[at]-starts[at]));
+    }
+    return lines;
+}
 static void tui_view(const char *text,const char *title) {
-    size_t top=0,length=strlen(text);
-    for(;;){
-        int width=COLS>2?COLS-1:1,rows=LINES>4?LINES-3:1;
-        size_t starts[8193],ends[8193],lines=0,pos=0;
-        while(pos<length&&lines<8193){
-            starts[lines]=pos;size_t n=0;
-            while(pos<length&&text[pos]!='\n'&&n<(size_t)width){pos++;n++;}
-            ends[lines++]=pos;if(pos<length&&text[pos]=='\n')pos++;
-        }
-        if(top>=lines)top=lines?lines-1:0;
+    size_t top=0;
+    while(!stopping){
         erase();mvprintw(0,0,"%s | j/k scroll | q return",title);
-        for(int row=0;row<rows&&top+(size_t)row<lines;row++){
-            size_t at=top+(size_t)row;
-            mvaddnstr(row+2,0,text+starts[at],(int)(ends[at]-starts[at]));
-        }
+        size_t lines=tui_lines(text,&top,2);
         refresh();int key=getch();if(key=='q'||key==27)break;
         if((key=='j'||key==KEY_DOWN)&&top+1<lines)top++;
         if((key=='k'||key==KEY_UP)&&top)top--;
+    }
+}
+/* These fields come from HISTORY's fixed ASCII response, not arbitrary job
+ * descriptions. Reject escapes/controls instead of decoding them for curses. */
+static int history_field(const char *json,const char *key,char *out,size_t cap) {
+    char pattern[64];if(format(pattern,sizeof pattern,"\"%s\":\"",key))return -1;
+    const char *p=strstr(json,pattern);if(!p)return -1;p+=strlen(pattern);
+    const char *end=strchr(p,'\"');if(!end||(size_t)(end-p)>=cap)return -1;
+    for(const char *s=p;s<end;s++)if((unsigned char)*s<32||(unsigned char)*s>126||*s=='\\')return -1;
+    memcpy(out,p,(size_t)(end-p));out[end-p]=0;return 0;
+}
+static int history_text_add(char *out,size_t cap,size_t *used,const char *fmt,...) {
+    va_list args;va_start(args,fmt);int n=vsnprintf(out+*used,cap-*used,fmt,args);va_end(args);
+    if(n<0||(size_t)n>=cap-*used)return -1;
+    *used+=(size_t)n;return 0;
+}
+static int history_text(const char *reply,char *text,size_t cap,char next[80],int dates,int times) {
+    char value[32];size_t used=0;text[0]=0;
+    if(history_field(reply,"status",value,sizeof value)||strcmp(value,"HISTORY")||history_field(reply,"next",next,80))return -1;
+    if(history_field(reply,"date_order",value,sizeof value)||strcmp(value,dates?"desc":"asc"))return -1;
+    if(history_field(reply,"time_order",value,sizeof value)||strcmp(value,times?"desc":"asc"))return -1;
+    history_row after;if(*next&&history_after(next,&after,dates,times))return -1;
+    const char *p=strstr(reply,"\"jobs\":[\n");if(!p)return -1;
+    char previous[11]="";size_t count=0;
+    while((p=strstr(p,"{\"timestamp\":"))){
+        char row[256],stamp[21],token[40],date[11]="unknown";const char *dir,*file;
+        size_t n=strcspn(p,"\n");if(n>=sizeof row||++count>32)return -1;
+        memcpy(row,p,n);row[n]=0;p+=n;
+        if(history_field(row,"timestamp",stamp,sizeof stamp)||history_field(row,"job",token,sizeof token)||!job_token(token,&dir,&file))return -1;
+        if(strcmp(stamp,"unknown")){
+            if(strlen(stamp)!=20||!stamp_shape(stamp))return -1;
+            memcpy(date,stamp,10);date[10]=0;
+        }
+        if(strcmp(date,previous)){
+            if(history_text_add(text,cap,&used,"\n=== %s%s ===\n",strcmp(date,"unknown")?date:"Unknown date",strcmp(date,"unknown")?" UTC":""))return -1;
+            strcpy(previous,date);
+        }
+        if(history_text_add(text,cap,&used,"%-20s  %-39s  %s\n",stamp,token,strstr(row,"\"ready_present\":true")?"READY":"-"))return -1;
+    }
+    if(!count)return history_text_add(text,cap,&used,"No jobs in this page.\n");
+    return 0;
+}
+static void tui_history(const char *root,const char *id,int *dates,int *times) {
+    char cursor[80]="",next[80]="",text[8192]="",note[128]="";size_t top=0;
+    unsigned page=1;int reload=1;
+    while(!stopping){
+        if(reload){
+            char command[256],reply[8192];next[0]=0;
+            snprintf(command,sizeof command,"HISTORY\t%s\t%s\t%s\n",*dates?"DESC":"ASC",*times?"DESC":"ASC",cursor);
+            if(request(root,id,command,reply,sizeof reply))snprintf(text,sizeof text,"History request failed: %s\n",strerror(errno));
+            else if(history_text(reply,text,sizeof text,next,*dates,*times)){
+                next[0]=0;char safe[8192];printable(safe,sizeof safe,reply);
+                snprintf(text,sizeof text,"History unavailable (matching client/server required):\n%.7900s",safe);
+            }
+            reload=0;clearok(stdscr,TRUE);
+        }
+        erase();mvprintw(0,0,"History %s | UTC | dates %s | within %s",id,*dates?"DESC":"ASC",*times?"DESC":"ASC");
+        mvaddnstr(1,0,"d dates | t within | n next | b first | r refresh | j/k scroll | q back",COLS>1?COLS-1:1);
+        mvprintw(2,0,"Page %u%s | %.*s",page,*next?"; more available":"; last page",COLS>40?COLS-40:1,note);
+        size_t lines=tui_lines(text,&top,3);refresh();int key=getch();
+        if(key=='q'||key==27)break;
+        if((key=='j'||key==KEY_DOWN)&&top+1<lines)top++;
+        if((key=='k'||key==KEY_UP)&&top)top--;
+        if(key=='d'||key=='t'||key=='b'||key=='r'||key==KEY_HOME){
+            if(key=='d')*dates=!*dates;
+            if(key=='t')*times=!*times;
+            cursor[0]=0;note[0]=0;page=1;top=0;reload=1;
+        }
+        if(key=='n'||key==KEY_NPAGE){
+            if(*next){strcpy(cursor,next);page++;top=0;note[0]=0;reload=1;}
+            else strcpy(note,"End of history");
+        }
     }
 }
 static int tui_quiet(int row) {
@@ -623,7 +785,7 @@ static int tui(const char *root,char ids[MAXLP][17],int count) {
     if(!isatty(STDIN_FILENO)||!isatty(STDOUT_FILENO)){fprintf(stderr,"ncurses TUI requires a terminal\n");return 2;}
     if(!initscr())return 1;
     cbreak();noecho();keypad(stdscr,TRUE);timeout(250);
-    int selected=0,native[MAXLP]={0};char message[65536]="",reply[65536],detail[256]="";
+    int selected=0,native[MAXLP]={0},history_dates=1,history_times=1;char message[65536]="",reply[65536],detail[256]="";
     while(!stopping){erase();mvprintw(0,0,"lprip %s | j/k LP | r/n finish | a ABORT CLOSE | u resume | h history | i inquire | q exit",VERSION);
         for(int i=0;i<count;i++){
             if(request(root,ids[i],"STATUS\n",reply,sizeof reply))snprintf(reply,sizeof reply,"unavailable: %s",strerror(errno));
@@ -636,21 +798,22 @@ static int tui(const char *root,char ids[MAXLP][17],int count) {
         if(key=='q')break;
         if(key=='j'||key==KEY_DOWN)selected=(selected+1)%count;
         if(key=='k'||key==KEY_UP)selected=(selected+count-1)%count;
-        if(key=='a'||key=='u'||key=='h'||key=='i'){
+        if(key=='h'){tui_history(root,ids[selected],&history_dates,&history_times);continue;}
+        if(key=='a'||key=='u'||key=='i'){
             char command[2048]="RESUME\n",value[513]="";int send=1;
             if(key!='u'){
                 echo();timeout(-1);
-                const char *prompt=key=='a'?"Type ABORT CLOSE to confirm: ":key=='h'?"After job token (empty = first page): ":"Job token (empty = current status): ";
+                const char *prompt=key=='a'?"Type ABORT CLOSE to confirm: ":"Job token (empty = current status): ";
                 mvprintw(count+6,0,"%s",prompt);clrtoeol();getnstr(value,512);
                 if(key=='a'){
                     if(strcmp(value,"ABORT CLOSE"))send=0;
                     else {mvprintw(count+7,0,"Reason: ");clrtoeol();getnstr(value,512);snprintf(command,sizeof command,"ABORT CLOSE%s\t%s\n",native[selected]==1?" QUIET":"",value);if(native[selected]==1&&!tui_quiet(count+8))send=0;}
-                }else snprintf(command,sizeof command,"%s\t%s\n",key=='h'?"LIST":"INQUIRE",value);
+                }else snprintf(command,sizeof command,"INQUIRE\t%s\n",value);
                 noecho();timeout(250);
             }
             if(send){
                 if(request(root,ids[selected],command,reply,sizeof reply))snprintf(message,sizeof message,"request failed: %s",strerror(errno));
-                else if(key=='h'||key=='i')tui_view(reply,key=='h'?"Job history | timestamps UTC":"Host job inquiry");
+                else if(key=='i')tui_view(reply,"Host job inquiry");
                 else printable(message,sizeof message,reply);
             }else strcpy(message,"ABORT CLOSE canceled");
         }
@@ -668,7 +831,7 @@ static int tui(const char *root,char ids[MAXLP][17],int count) {
     }endwin();return 0;
 }
 static void usage(void) {
-    fprintf(stderr,"lprip " VERSION "\nUsage:\n  lprip serve --root DIR [--printers LP01,LP02] [--native-source ABS --native-from beginning|end [--native-mode plain|normalized] [--quiet]]\n  lprip status --root DIR [--printer LP01]\n  lprip rip|finish|complete --root DIR [--printer LP01] [--quiet] [FILENAME [RELATIVE-DIRECTORY]]\n  lprip ABORT CLOSE --root DIR [--printer LP01] [--quiet] [REASON]\n  lprip resume --root DIR [--printer LP01]\n  lprip list --root DIR [--printer LP01] [AFTER-JOB-TOKEN]\n  lprip inquire --root DIR [--printer LP01] [JOB-TOKEN]\n  lprip tui --root DIR [--printers LP01,LP02]\nNative ENV: LPRIP_LP01_NATIVE_SOURCE, LPRIP_LP01_NATIVE_FROM, LPRIP_LP01_NATIVE_MODE=plain|normalized.\nPlain is the default: passive column-1 framing and manual cuts, no QUIET gate.\nLegacy normalized mode retains per-disposition/start-at-end --quiet requirements.\nRoot must be private (mode 0700); host controls do not change guest status.\n");
+    fprintf(stderr,"lprip " VERSION "\nUsage:\n  lprip serve --root DIR [--printers LP01,LP02] [--native-source ABS --native-from beginning|end [--native-mode plain|normalized] [--quiet]]\n  lprip status --root DIR [--printer LP01]\n  lprip rip|finish|complete --root DIR [--printer LP01] [--quiet] [FILENAME [RELATIVE-DIRECTORY]]\n  lprip ABORT CLOSE --root DIR [--printer LP01] [--quiet] [REASON]\n  lprip resume --root DIR [--printer LP01]\n  lprip list --root DIR [--printer LP01] [AFTER-JOB-TOKEN]\n  lprip history --root DIR [--printer LP01] [--date-order desc|asc] [--time-order desc|asc] [CURSOR]\n  lprip inquire --root DIR [--printer LP01] [JOB-TOKEN]\n  lprip tui --root DIR [--printers LP01,LP02]\nNative ENV: LPRIP_LP01_NATIVE_SOURCE, LPRIP_LP01_NATIVE_FROM, LPRIP_LP01_NATIVE_MODE=plain|normalized.\nPlain is the default: passive column-1 framing and manual cuts, no QUIET gate.\nLegacy normalized mode retains per-disposition/start-at-end --quiet requirements.\nRoot must be private (mode 0700); host controls do not change guest status.\n");
 }
 int main(int argc,char **argv) {
     umask(0077);signal(SIGPIPE,SIG_IGN);signal(SIGTERM,stop_signal);signal(SIGINT,stop_signal);
@@ -682,6 +845,7 @@ int main(int argc,char **argv) {
     if(q&&*q&&strcmp(q,"0")&&strcmp(q,"1")){fprintf(stderr,"LPRIP_LP01_NATIVE_QUIET must be 0 or 1\n");return 2;}
     native.quiet=q&&!strcmp(q,"1");
     const char *pos[2]={NULL,NULL};int positions=0,quiet=0,native_options=0;
+    int history_dates=1,history_times=1,history_options=0;
     for(int i=2;i<argc;i++){
         if(!strcmp(argv[i],"--root")&&i+1<argc)root=argv[++i];
         else if(!strcmp(argv[i],"--printers")&&i+1<argc)list=argv[++i];
@@ -689,11 +853,14 @@ int main(int argc,char **argv) {
         else if(!strcmp(argv[i],"--native-source")&&i+1<argc){native.source=argv[++i];native_options=1;}
         else if(!strcmp(argv[i],"--native-from")&&i+1<argc){native.from=argv[++i];native_options=1;}
         else if(!strcmp(argv[i],"--native-mode")&&i+1<argc){native.mode=argv[++i];native_options=1;}
+        else if(!strcmp(argv[i],"--date-order")&&i+1<argc){history_dates=order_desc(argv[++i]);history_options=1;}
+        else if(!strcmp(argv[i],"--time-order")&&i+1<argc){history_times=order_desc(argv[++i]);history_options=1;}
         else if(!strcmp(argv[i],"--quiet"))quiet=1;
         else if(!strncmp(argv[i],"--",2)){usage();return 2;}
         else if(positions<2)pos[positions++]=argv[i];else{usage();return 2;}
     }
     if(!root||!*root||!printer_id(id)){usage();return 2;}
+    if(history_dates<0||history_times<0||(history_options&&strcasecmp(argv[1],"history"))){fprintf(stderr,"history ordering must be asc|desc and is history-only\n");return 2;}
     if(native_options&&strcmp(argv[1],"serve")){fprintf(stderr,"native source/from/mode options are serve-only\n");return 2;}
     char ids[MAXLP][17];int count=ids_parse(list,ids);if(count<0){fprintf(stderr,"invalid/duplicate printer IDs\n");return 2;}
     if(!strcmp(argv[1],"serve")){
@@ -714,6 +881,9 @@ int main(int argc,char **argv) {
         if(positions>1&&strlen(pos[1])>512){fprintf(stderr,"reason exceeds 512 bytes\n");return 2;}
         if(format(command,sizeof command,"ABORT CLOSE%s\t%s\n",quiet?" QUIET":"",positions>1?pos[1]:""))return 2;
     }else if(!strcasecmp(argv[1],"resume")&&!positions)strcpy(command,"RESUME\n");
+    else if(!strcasecmp(argv[1],"history")&&positions<2){
+        if(format(command,sizeof command,"HISTORY\t%s\t%s\t%s\n",history_dates?"DESC":"ASC",history_times?"DESC":"ASC",positions?pos[0]:""))return 2;
+    }
     else if((!strcasecmp(argv[1],"list")||!strcasecmp(argv[1],"inquire"))&&positions<2){
         if(format(command,sizeof command,"%s\t%s\n",!strcasecmp(argv[1],"list")?"LIST":"INQUIRE",positions?pos[0]:""))return 2;
     }else{usage();return 2;}

@@ -65,7 +65,8 @@ Do not run a separate `lpnative run`. In another terminal:
 - `n`: choose filename/directory and cut, with no QUIET dialog.
 - `a`: explicit ABORT CLOSE confirmation and reason; no QUIET dialog.
 - `u`: resume the coordinated host hold.
-- `h`/`i`: history/inquiry; each history job shows its recorded UTC cut/creation timestamp (older missing metadata: `unknown`, never file mtime); `q`: leave the UI without stopping capture.
+- `h`: open [grouped History](HISTORY.md) directly (no cursor prompt). Defaults: date groups DESC, jobs within each date DESC; `d` reverses groups and `t` independently reverses within-date order. `n` next page, `b` first, `r` refresh, `j/k` scroll, `q` back. Times are recorded UTC cut/creation times; unknown dates stay last, never replaced by file mtime.
+- `i`: inquiry; `q` at the main screen leaves the UI without stopping capture.
 
 CLI alternatives are `lpnative finish`, `lprip finish`, or the existing named RIP interface. `--quiet` remains accepted but is unnecessary in plain mode. A growing source does not cause SOURCE_NOT_QUIET/SOURCE_NOT_CAUGHT_UP refusal. The cut covers the current observed/forwarded prefix, not a certified guest report: source bytes not yet observed belong to later capture, and a partial line can be split by the operator's cut.
 

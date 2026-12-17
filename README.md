@@ -1,16 +1,18 @@
 # lprip — standalone C multi-LP spooler prototype
 
-**Version 0.4.1-history-time · December 16, 2026**
+**Version 0.5.0-grouped-history · December 17, 2026**
 
 Project author/direction: **Frederico Carlos Wilhelms**. Implementation and documentation assistance: **Academia Co-scientist / Academia.edu, GPT-6.1 Sol**, remote headless Linux.
 
 ## Status: passive plain LP01 checkpoint; operator cuts
 
-History now shows each job's recorded timestamp in UTC: report `host_seal`, abort `host_closed`, or older report `host_start` when seal time is absent. Missing/unreadable timestamps show `unknown`; file modification times are not used. The LIST API adds `timestamp`/`timestamp_source`, without changing job tokens, ordering or pagination. Existing manifests are read only; no migration or capture behavior change.
+History now opens directly, grouped by UTC date, with **dates DESC and jobs within each date DESC** by default. `d` reverses date groups; `t` independently reverses the within-date order. `n` loads the next32 jobs; `b` returns to the first page; `r` refreshes from page1; `j/k` scroll; `q` returns. Choices last for the TUI session. Unknown dates remain in a final group. See [deployment/HISTORY.md](deployment/HISTORY.md).
+
+Times still come from recorded report `host_seal`, abort `host_closed`, or older report `host_start`; missing/unreadable timestamps remain `unknown`, never file mtime. The new `lprip history` / HISTORY API supports both sort directions with order-bound cursors. Legacy LIST retains its job-token ordering/cursors. Existing manifests are read only; no migration, source/capture/cut or renderer behavior changes.
 
 The author clarified the interim scope at12:19UTC: standard plain LP01, passive column1 SPACE insertion except existing leading VT/FF, no CR/VT/FF interpretation in the sidecar, no automatic report cuts, and knowingly lossy output accepted. Consistency and low-level driver work wait until catalog recovery AND Y2K are in place. **Managed input now defaults to plain.** See [deployment/PLAIN.md](deployment/PLAIN.md). `lpnative serve` / `lpnative tui` alias the existing owning service/UI; plain TUI cuts have no QUIET dialog. An explicit normalized mode preserves the earlier behavior.
 
-The passive0.4.0 revision was installed/rebuilt and passed all reported host suites on alpha, confirmed by the author at13:42UTC; the installer started no persistent service. This0.4.1 history-only update is separately cloud-tested, not yet installed on alpha. The stricter handover text below describes the previous normalized workflow, not a prerequisite for the accepted lossy plain checkpoint.
+The passive0.4.0 revision was installed/rebuilt and passed all reported host suites on alpha, confirmed by the author on Dec16 at13:42UTC; the installer started no persistent service. The author also confirmed0.4.1 History timestamps on alpha on Dec16 at14:54UTC (record23). This0.5 grouped-History update is separately cloud-tested, not yet installed on alpha. The stricter handover text below describes the previous normalized workflow, not a prerequisite for the accepted lossy plain checkpoint.
 
 The Dec15 baseline captured a real SYS300 log, published it and rendered the author-approved 1403-style PDF (project records16/17). Serve integrates native lifecycle and CLI/ncurses cuts. Read [deployment/PLAIN.md](deployment/PLAIN.md) for the current passive/operator workflow; [deployment/MANAGED.md](deployment/MANAGED.md) retains architecture and legacy normalized guidance. **SIM990/LPDSR and consistency work remain deferred until catalog recovery AND Y2K.** Do not replace executables while the host service is running.
 
@@ -52,7 +54,7 @@ From this directory:
 
 ```sh
 make
-make test test-operator test-native test-managed test-plain test-pdf-helper
+make test test-operator test-native test-managed test-plain test-history test-pdf-helper
 ```
 
 To keep generated binaries outside the project:

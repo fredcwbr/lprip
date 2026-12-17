@@ -131,7 +131,7 @@ if not hasattr(fpdf.FPDF, 'polygon'):
 print('Renderer dependencies:', fpdf.__version__, fontTools.__version__, PIL.__version__, pypdf.__version__)
 PY
 python3 -m unittest discover -s "$workspace/lprip/deployment" -p test_runtime_guard.py -v
-make -C "$workspace/lprip" test test-operator test-native test-managed test-plain test-pdf-helper BUILD="$scratch/build/lprip"
+make -C "$workspace/lprip" test test-operator test-native test-managed test-plain test-history test-pdf-helper BUILD="$scratch/build/lprip"
 make -C "$workspace/prt1403" -f Makefile.sim990 test BUILD="$scratch/build/prt1403" PYTHON="$python"
 
 if [[ ! -e "$workspace/config.env" && ! -L "$workspace/config.env" ]]; then
