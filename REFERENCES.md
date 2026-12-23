@@ -10,9 +10,12 @@
 5. **David G. Pitts.** `sim990` — TI-990 Computer Simulator (MIT License). See [third_party/licensing-reference/sim990-3.6.0-MIT-reference.txt](third_party/licensing-reference/sim990-3.6.0-MIT-reference.txt).
 6. **Robert M. Supnik.** SIMH Computer History Simulation Project (`sim_console.c`, v3.3-2). See [third_party/licensing-reference/SIMH-3.3-2-console-license-reference.txt](third_party/licensing-reference/SIMH-3.3-2-console-license-reference.txt).
 7. **Roger Bowler, Jan Jaeger, Jay Maynard.** Hercules System/370, ESA/390, and z/Architecture Emulator (QPL-1.0). See [third_party/licensing-reference/Hercules-3.00-COPYRIGHT.txt](third_party/licensing-reference/Hercules-3.00-COPYRIGHT.txt) and [QPL-1.0-Hercules.txt](third_party/licensing-reference/QPL-1.0-Hercules.txt).
-8. **Filip Pynckels.** `prt1403` — Print a text file to PDF in IBM 1403 retro style (GPLv3): <https://github.com/Pynckels/prt1403>
-9. **Matthew R. Wilson (racingmars).** `virtual1403`: <https://github.com/racingmars/virtual1403>
-10. **Nakazoto.** `1DLIFE.BAS` (radius-2 B23/S24 1D Life), CenturionComputer repository: <https://github.com/Nakazoto/CenturionComputer>
+8. **Filip Pynckels.** `prt1403` — Print a text file to PDF in IBM 1403 retro style (GPLv3): <https://github.com/Pynckels/prt1403> (examples: <https://github.com/Pynckels/prt1403/tree/main/tests/testOut>; contributors: [Harry6598](https://github.com/Harry6598), [JoeMcMahon](https://github.com/joemcmahon), [LeslieMurphy](https://github.com/LeslieMurphy)).
+9. **Matthew R. Wilson (racingmars).** `virtual1403` — Virtual IBM 1403 line printer: <https://github.com/racingmars/virtual1403>
+10. **IBM 1403 Chain-Printer Fonts (`IBM140310Pitch-Regular-MRW`):** <https://ibm-1401.info/1403Fonts.html#Fonts>
+11. **IBM Plex Mono (`IBMPlexMono-Regular`):** SIL Open Font License ([third_party/licensing-reference/IBMPlexMono-Regular.license](third_party/licensing-reference/IBMPlexMono-Regular.license)).
+12. **SDL Hercules Hyperion** (1403 pipeline/sockdev reference): <https://github.com/SDL-Hercules-390/hyperion>
+13. **Nakazoto.** `1DLIFE.BAS` (radius-2 B23/S24 1D Life), CenturionComputer repository: <https://github.com/Nakazoto/CenturionComputer>
 
 ## Project Deployment & Protocol Guides
 11. [MANUAL.md](MANUAL.md) — `lprip` CLI, TUI, and `lp01-framed-eoj/1` specification.

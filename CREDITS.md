@@ -41,12 +41,20 @@ Special thanks to **Roger Bowler**, **Jan Jaeger**, **Jay Maynard**, and the **H
   - [third_party/licensing-reference/QPL-1.0-Hercules.txt](third_party/licensing-reference/QPL-1.0-Hercules.txt)
 
 ### 4. Filip Pynckels — `prt1403` & IBM 1403 Rendering Heritage
-Special thanks to **Filip Pynckels** for **`prt1403`** (<https://github.com/Pynckels/prt1403>, GPLv3), used alongside `lprip`'s `deployment/cvtpdf.sh` helper to render sealed listings into authentic IBM 1403 greenbar PDFs.
+Special thanks to **Filip Pynckels** for creating **`prt1403`** (<https://github.com/Pynckels/prt1403>, GPLv3), the retro IBM 1403 line-printer PDF renderer used alongside `lprip`'s `deployment/cvtpdf.sh` helper and `sim990_1403_filter` to render sealed DX10 listings into authentic greenbar PDFs.
 
-- **Copyright:** Copyright 2025 Filip Pynckels (`prt1403`, GPLv3)
-- **Related acknowledgments from `prt1403`:**
-  - `virtual1403` (Matthew R. Wilson / racingmars): <https://github.com/racingmars/virtual1403>
-  - IBM Plex Mono font & IBM 1403 chain-printer fonts (<https://ibm-1401.info/1403Fonts.html#Fonts>)
+- **Copyright:** Copyright (c) 2025 Filip Pynckels (`prt1403`, GNU General Public License v3.0 or later)
+- **Repository:** <https://github.com/Pynckels/prt1403>
+- **Examples & test gallery:** <https://github.com/Pynckels/prt1403/tree/main/tests/testOut>
+- **`prt1403` Contributors:**
+  - **[Harry6598](https://github.com/Harry6598)** (Windows testing & documentation)
+  - **[JoeMcMahon](https://github.com/joemcmahon)** (`--lpi` 6/8 LPI support)
+  - **[LeslieMurphy](https://github.com/LeslieMurphy)** (`--asaCarriageControl` and `--datefmt`)
+- **IBM 1403 & Font Heritage:**
+  - **`virtual1403`** by **Matthew R. Wilson (racingmars)**: <https://github.com/racingmars/virtual1403> (design inspiration and 1403 rendering logic)
+  - **IBM 1403 Chain-Printer Font (`IBM140310Pitch-Regular-MRW.ttf`):** <https://ibm-1401.info/1403Fonts.html#Fonts>
+  - **IBM Plex Mono (`IBMPlexMono-Regular.ttf`):** SIL Open Font License — see [third_party/licensing-reference/IBMPlexMono-Regular.license](third_party/licensing-reference/IBMPlexMono-Regular.license)
+  - **SDL Hercules Hyperion** (mainframe 1403 spooling integration): <https://github.com/SDL-Hercules-390/hyperion>
 
 ### 5. Texas Instruments (TI-990 / DX10 Historical Platform)
 - **Texas Instruments Incorporated** retains all rights to the TI-990 hardware architecture, DX10 operating system, DX BASIC 3.1, and DX10 COBOL 3.2.1.

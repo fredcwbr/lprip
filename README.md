@@ -20,7 +20,7 @@ It replaces fragile silence-timeout heuristics with explicit, lossless report ca
   - `--native-mode normalized`: legacy CR/FF normalization without automatic EOJ.
   - `--native-mode framed-eoj` *(opt-in Option A, `lp01-framed-eoj/1`)*: 7-bit clean DLE-escaped native framing with explicit `OPEN`, `EOJ`, and `CLOSE` envelopes, automatic report publication on `EOJ + CLOSE`, DX10 `CR+FF` pagination, uniform column-1 alignment, and lossless preservation of literal `6×FF` / `DLE` in data.
 - **Independent ncurses Operator TUI (`lprip tui`):** live status, manual `RIP`/`FINISH`, `ABORT CLOSE` (HOLD) / `RESUME`, job inquiry, and UTC-date-grouped paged history.
-- **IBM 1403 PDF rendering helper (`deployment/cvtpdf.sh`):** converts sealed `.wire` reports into retro IBM 1403 greenbar PDFs via `sim990_1403_filter` + `prt1403`.
+- **IBM 1403 PDF rendering helper (`deployment/cvtpdf.sh`):** converts sealed `.wire` reports into retro IBM 1403 greenbar PDFs via `sim990_1403_filter` + [**`prt1403`**](https://github.com/Pynckels/prt1403) (Filip Pynckels, GPLv3; inspired by [**`virtual1403`**](https://github.com/racingmars/virtual1403) by Matthew R. Wilson and using [IBM 1403 chain-printer fonts](https://ibm-1401.info/1403Fonts.html#Fonts) and IBM Plex Mono).
 
 ---
 
