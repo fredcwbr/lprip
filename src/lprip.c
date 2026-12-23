@@ -158,7 +158,7 @@ static int copy_range(int src,uint64_t start,uint64_t n,int dst,char hash[65]) {
 
 typedef struct {
     char id[17],root[PATH_MAX],epoch[33],started[32];
-    int rootfd,runfd,spoolfd,journal,body,listener,fifo,lockfd,held,plain_native;
+    int rootfd,runfd,spoolfd,journal,body,listener,fifo,lockfd,held,plain_native,framed_eoj;
     uint64_t captured,start,sequence,published,reports,aborts;
     lp_parser parser;
     char fault[160],receipt[8192];
@@ -267,7 +267,7 @@ static int seal(worker *w,uint64_t end,const char *requested,const char *directo
     }
     char qname[600],qdir[PATH_MAX*6+3],qdesc[1600];
     if(json_string(qname,sizeof qname,name)||json_string(qdir,sizeof qdir,relative)||json_string(qdesc,sizeof qdesc,description))bad=1;
-    if(!bad&&dprintf(fds[6],"{\"schema\":\"lprip/1\",\"transaction\":\"%s\",\"printer\":\"%s\",\"epoch\":\"%s\",\"sequence\":%" PRIu64 ",\"filename\":%s,\"directory\":%s,\"description\":%s,\"format\":\"%s\",\"wire_protocol\":\"%s\",\"boundary\":\"%s\",\"host_state\":\"SEALED\",\"application_exit\":null,\"wire_start\":%" PRIu64 ",\"wire_end\":%" PRIu64 ",\"wire_bytes\":%" PRIu64 ",\"body_bytes\":%jd,\"wire_sha256\":\"%s\",\"body_sha256\":\"%s\",\"report_sha256\":\"%s\",\"host_start\":\"%s\",\"host_seal\":\"%s\",\"implementation\":\"%s\"}\n",tx,w->id,w->epoch,seq,qname,qdir,qdesc,mode,w->plain_native?"native-plain/1":"v1",boundary,w->start,end,end-w->start,(intmax_t)body_size,wire_hash,body_hash,report_hash,w->started,ended,VERSION)<0)bad=1;
+    if(!bad&&dprintf(fds[6],"{\"schema\":\"lprip/1\",\"transaction\":\"%s\",\"printer\":\"%s\",\"epoch\":\"%s\",\"sequence\":%" PRIu64 ",\"filename\":%s,\"directory\":%s,\"description\":%s,\"format\":\"%s\",\"wire_protocol\":\"%s\",\"boundary\":\"%s\",\"host_state\":\"SEALED\",\"application_exit\":null,\"wire_start\":%" PRIu64 ",\"wire_end\":%" PRIu64 ",\"wire_bytes\":%" PRIu64 ",\"body_bytes\":%jd,\"wire_sha256\":\"%s\",\"body_sha256\":\"%s\",\"report_sha256\":\"%s\",\"host_start\":\"%s\",\"host_seal\":\"%s\",\"implementation\":\"%s\"}\n",tx,w->id,w->epoch,seq,qname,qdir,qdesc,mode,w->framed_eoj?"lp01-framed-eoj/1":w->plain_native?"native-plain/1":"v1",boundary,w->start,end,end-w->start,(intmax_t)body_size,wire_hash,body_hash,report_hash,w->started,ended,VERSION)<0)bad=1;
     if(!bad&&dprintf(fds[7],"%s\n",tx)<0)bad=1;
     for(size_t i=0;i<8;i++)if(fds[i]>=0&&fsync(fds[i]))bad=1;
     if(!bad&&fsync(transaction))bad=1;
@@ -562,7 +562,7 @@ static void history_jobs(worker *w,char *args,char *out,size_t cap) {
 }
 static void status(worker *w,char *out,size_t n) {
     char fault[1024];json_string(fault,sizeof fault,w->fault);
-    snprintf(out,n,"{\"status\":\"%s\",\"printer\":\"%s\",\"wire_protocol\":\"%s\",\"captured\":%" PRIu64 ",\"parsed\":%" PRIu64 ",\"published\":%" PRIu64 ",\"closed_through\":%" PRIu64 ",\"unresolved_wire_bytes\":%" PRIu64 ",\"held\":%s,\"input_pending\":%s,\"partial_record_bytes\":%zu,\"reports_this_session\":%" PRIu64 ",\"aborts_this_session\":%" PRIu64 ",\"fault\":%s}\n",*w->fault?"FAULT":w->held?"HELD":"READY",w->id,w->plain_native?"native-plain/1":"v1",w->captured,w->parser.offset,w->published,w->start,w->captured-w->start,w->held?"true":"false",input_pending(w)>0?"true":"false",w->parser.length,w->reports,w->aborts,fault);
+    snprintf(out,n,"{\"status\":\"%s\",\"printer\":\"%s\",\"wire_protocol\":\"%s\",\"captured\":%" PRIu64 ",\"parsed\":%" PRIu64 ",\"published\":%" PRIu64 ",\"closed_through\":%" PRIu64 ",\"unresolved_wire_bytes\":%" PRIu64 ",\"held\":%s,\"input_pending\":%s,\"partial_record_bytes\":%zu,\"reports_this_session\":%" PRIu64 ",\"aborts_this_session\":%" PRIu64 ",\"fault\":%s}\n",*w->fault?"FAULT":w->held?"HELD":"READY",w->id,w->framed_eoj?"lp01-framed-eoj/1":w->plain_native?"native-plain/1":"v1",w->captured,w->parser.offset,w->published,w->start,w->captured-w->start,w->held?"true":"false",input_pending(w)>0?"true":"false",w->parser.length,w->reports,w->aborts,fault);
 }
 static void handle_client(worker *w,int fd) {
     char b[2048],reply[8192];size_t used=0;int complete=0;
@@ -610,7 +610,7 @@ static void handle_client(worker *w,int fd) {
 }
 static int socket_path(char out[108],const char *root,const char *id) {return format(out,108,"%s/.run/%s.sock",root,id);}
 static void worker_run(int rootfd,const char *root,const char *id,int native) {
-    worker w;memset(&w,0,sizeof w);w.plain_native=native==2;w.rootfd=rootfd;strcpy(w.root,root);strcpy(w.id,id);
+    worker w;memset(&w,0,sizeof w);w.plain_native=native==2;w.framed_eoj=native==3;w.rootfd=rootfd;strcpy(w.root,root);strcpy(w.id,id);
     if(identifier(w.epoch))die("random epoch");
     char path[128];snprintf(path,sizeof path,".spool/%s",id);
     w.spoolfd=tree(rootfd,path);w.runfd=tree(rootfd,".run");if(w.spoolfd<0||w.runfd<0)die("create private directories");

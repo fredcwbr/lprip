@@ -134,12 +134,12 @@ static int wait_ready(const char *root,const char *id,const char *state,pid_t *p
 int lp_service_run(int rootfd,const char *root,char ids[][17],int count,
                    const lp_native_config *native,lp_worker_start worker,
                    volatile sig_atomic_t *stop) {
-    int managed=native->source&&*native->source,plain=native->mode&&!strcmp(native->mode,"plain"),has_lp01=0,failed=0,owner=-1;
+    int managed=native->source&&*native->source,plain=native->mode&&!strcmp(native->mode,"plain"),framed_eoj=native->mode&&!strcmp(native->mode,"framed-eoj"),has_lp01=0,failed=0,owner=-1;
     int listener[2]={-1,-1};char public_path[2][108],exe[PATH_MAX];pid_t children[CHILDREN]={0};
     for(int i=0;i<count;i++)if(!strcmp(ids[i],"LP01"))has_lp01=1;
     if(managed){
-        if(!has_lp01||*native->source!='/'||!native->from||(!plain&&strcmp(native->mode,"normalized"))||(strcmp(native->from,"beginning")&&strcmp(native->from,"end"))||(!plain&&!strcmp(native->from,"end")&&!native->quiet)){
-            fprintf(stderr,"native service requires LP01, absolute source, mode=plain|normalized, explicit from=beginning|end; normalized end-start also requires QUIET\n");return 2;
+        if(!has_lp01||*native->source!='/'||!native->from||(!plain&&!framed_eoj&&strcmp(native->mode,"normalized"))||(strcmp(native->from,"beginning")&&strcmp(native->from,"end"))||(!plain&&!framed_eoj&&!strcmp(native->from,"end")&&!native->quiet)){
+            fprintf(stderr,"native service requires LP01, absolute source, mode=plain|normalized|framed-eoj, explicit from=beginning|end; normalized end-start also requires QUIET\n");return 2;
         }
         ssize_t n=readlink("/proc/self/exe",exe,sizeof exe-1);
         if(n<0||(size_t)n>=sizeof exe-1)return 1;
@@ -159,7 +159,7 @@ int lp_service_run(int rootfd,const char *root,char ids[][17],int count,
     for(int i=0;i<count;i++){
         children[i]=fork();
         if(children[i]<0){children[i]=0;failed=1;goto done;}
-        if(!children[i])worker(rootfd,root,ids[i],managed&&!strcmp(ids[i],"LP01")?(plain?2:1):0);
+        if(!children[i])worker(rootfd,root,ids[i],managed&&!strcmp(ids[i],"LP01")?(framed_eoj?3:plain?2:1):0);
     }
     if(managed){
         int i=0;while(strcmp(ids[i],"LP01"))i++;
@@ -173,7 +173,7 @@ int lp_service_run(int rootfd,const char *root,char ids[][17],int count,
         }
         if(wait_ready(root,"adapter-LP01","\"status\":\"FOLLOWING\"",&children[count],stop)){fprintf(stderr,"native adapter failed/not FOLLOWING\n");failed=1;goto done;}
         for(int j=0;j<2;j++)if((listener[j]=listen_at(public_path[j]))<0){perror("native public endpoint (existing endpoint not removed)");failed=1;goto done;}
-        fprintf(stderr,"LP01 native adapter managed by lprip serve; %s\n",plain?"plain column-1 input, operator cuts only":"normalized input, cuts require QUIET confirmation");
+        fprintf(stderr,"LP01 native adapter managed by lprip serve; %s\n",framed_eoj?"experimental lp01-framed-eoj/1 DLE-escaped operation-aware EOJ+CLOSE":plain?"plain column-1 input, operator cuts only":"normalized input, cuts require QUIET confirmation");
     }
     while(!*stop){
         int active=0;
@@ -185,7 +185,7 @@ int lp_service_run(int rootfd,const char *root,char ids[][17],int count,
         struct pollfd p[2]={{.fd=listener[0],.events=POLLIN},{.fd=listener[1],.events=POLLIN}};
         int n=poll(p,2,100);
         if(n<0&&errno!=EINTR){failed=1;break;}
-        for(int j=0;j<2;j++)if(p[j].revents&POLLIN){int fd=accept4(listener[j],NULL,NULL,SOCK_CLOEXEC);if(fd>=0)client(root,fd,j,plain);}
+        for(int j=0;j<2;j++)if(p[j].revents&POLLIN){int fd=accept4(listener[j],NULL,NULL,SOCK_CLOEXEC);if(fd>=0)client(root,fd,j,plain||framed_eoj);}
     }
 done:
     /* Adapter first: stop following and retain its pending tail; never seal on

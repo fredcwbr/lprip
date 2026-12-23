@@ -59,7 +59,7 @@ if (( force_plain ));then protocol=native-plain/1;fi
 filter_options=()
 case $protocol in
     native-plain/1) filter_options=(--native-plain) ;;
-    v1) ;;
+    v1|lp01-framed-eoj/1) ;;
     *) fail "Unsupported wire protocol: $protocol" ;;
 esac
 text="$report.1403.txt"

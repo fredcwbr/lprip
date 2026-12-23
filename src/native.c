@@ -8,6 +8,9 @@ void ln_init(ln_parser *p,size_t limit,ln_emit_fn emit,void *context) {
 void ln_init_plain(ln_parser *p,size_t limit,ln_emit_fn emit,void *context) {
     ln_init(p,limit,emit,context);p->plain=1;
 }
+void ln_init_framed_eoj(ln_parser *p,size_t limit,ln_emit_fn emit,ln_eoj_fn on_eoj_close,void *context) {
+    ln_init(p,limit,emit,context);p->framed_eoj=1;p->on_eoj_close=on_eoj_close;
+}
 void ln_destroy(ln_parser *p) {free(p->line);p->line=NULL;}
 static int append(ln_parser *p,unsigned char c) {
     if(p->length==p->limit)return fail(p,"NATIVE_RECORD_TOO_LARGE");
@@ -21,6 +24,14 @@ static int append(ln_parser *p,unsigned char c) {
 static int line(ln_parser *p,int synthetic) {
     unsigned char cc=p->page?11:32;const unsigned char *data=p->line;size_t n=p->length;
     if(p->plain){cc=32;if(n&&(data[0]==11||data[0]==12)){cc=data[0];data++;n--;}}
+    else if(p->framed_eoj){
+        /* Ordinary DATA: map single leading VT/FF to v1 VT (11); literal 6xFF stays SPACE-prefixed DATA! */
+        static const unsigned char sixff[6]={12,12,12,12,12,12};
+        cc=32;
+        if(n && (data[0]==11 || data[0]==12) && !(n==6 && !memcmp(data,sixff,6))){
+            cc=11;data++;n--;
+        }
+    }
     if(p->emit(p->context,cc,data,n))return fail(p,"NATIVE_SINK_ERROR");
     p->records++;p->inserted_lf+=(unsigned)synthetic;p->length=0;p->page=0;return 0;
 }
@@ -28,6 +39,38 @@ int ln_feed(ln_parser *p,const unsigned char *data,size_t n) {
     if(p->error)return -1;
     for(size_t i=0;i<n;i++){
         unsigned char c=data[i];
+        if(p->framed_eoj){
+            if(p->dle){
+                p->dle=0;
+                if(c==0x10){
+                    if(p->in_close){if(p->close_len<sizeof p->close_buf)p->close_buf[p->close_len++]=0x10;}
+                    else if(p->in_open>0){if(p->open_len<sizeof p->open_buf)p->open_buf[p->open_len++]=0x10;p->in_open--;}
+                    else if(append(p,0x10))return -1;
+                }else if(c=='O'){
+                    p->in_open=2;p->open_len=0;p->opens++;
+                }else if(c=='E'){
+                    p->eoj_pending=1;p->eojs++;
+                }else if(c=='C'){
+                    p->in_close=1;p->close_len=0;
+                }else if(c=='Z'){
+                    if(!p->in_close)return fail(p,"FRAMED_EOJ_UNEXPECTED_CLOSE_END");
+                    p->in_close=0;p->closes++;
+                    if(p->eoj_pending){
+                        if(p->length && line(p,1))return -1;
+                        p->eoj_pending=0;
+                        if(p->on_eoj_close && p->on_eoj_close(p->context,p->close_buf,p->close_len))
+                            return fail(p,"FRAMED_EOJ_CUT_ERROR");
+                    }
+                }else return fail(p,"FRAMED_EOJ_UNKNOWN_DLE_TAG");
+                continue;
+            }
+            if(c==0x10){p->dle=1;continue;}
+            if(p->in_open>0){if(p->open_len<sizeof p->open_buf)p->open_buf[p->open_len++]=c;p->in_open--;continue;}
+            if(p->in_close){if(p->close_len<sizeof p->close_buf)p->close_buf[p->close_len++]=c;continue;}
+            if(c==10){if(line(p,0))return -1;}
+            else if(append(p,c))return -1;
+            continue;
+        }
         if(p->plain){
             if(c==10){if(line(p,0))return -1;}
             else if(append(p,c))return -1;

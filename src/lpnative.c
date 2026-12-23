@@ -85,7 +85,7 @@ static int number(const char *json,const char *key,uint64_t *value) {
 }
 static int64_t milliseconds(void) {struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (int64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
 typedef struct {
-    int rootfd,source,raw,intent,events,fifo,listener,lock,sessionfd,noatime,managed,held,plain;
+    int rootfd,source,raw,intent,events,fifo,listener,lock,sessionfd,noatime,managed,held,plain,framed_eoj;
     char root[PATH_MAX],path[PATH_MAX],session[33],archive[PATH_MAX],control[108],collector[108],fault[160];
     dev_t device;ino_t inode;
     uint64_t start,offset,last_cut,base,expected_closed,sent,intended,cuts,aborts;
@@ -103,7 +103,7 @@ static int snapshot(sidecar *s,char *out,size_t cap,const char *state,const char
     for(size_t i=0;i<32;i++)snprintf(hash+2*i,3,"%02x",bytes[i]);
     char path[PATH_MAX*6+3],archive[PATH_MAX*6+3],fault[1024];
     if(quote(path,sizeof path,s->path)||quote(archive,sizeof archive,s->archive)||quote(fault,sizeof fault,s->fault))return -1;
-    return fmt(out,cap,"{\"schema\":\"lprip/native-sidecar/1\",\"managed\":%s,\"native_mode\":\"%s\",\"controls_interpreted\":%s,\"held\":%s,\"aborts\":%" PRIu64 ",\"status\":\"%s\",\"session\":\"%s\",\"printer\":\"LP01\",\"source\":%s,\"source_device\":%ju,\"source_inode\":%ju,\"source_noatime\":%s,\"native_capture_start\":%" PRIu64 ",\"native_captured_through\":%" PRIu64 ",\"native_prefix_sha256\":\"%s\",\"report_source_start\":%" PRIu64 ",\"archive\":%s,\"wire_intent_bytes\":%" PRIu64 ",\"wire_accepted_by_fifo\":%" PRIu64 ",\"wire_buffered_bytes\":%zu,\"pending_native_bytes\":%zu,\"pending_cr\":%s,\"pending_page\":%s,\"folded_cr\":%" PRIu64 ",\"inserted_lf\":%" PRIu64 ",\"pages\":%" PRIu64 ",\"cuts\":%" PRIu64 ",\"fault\":%s,\"guest_status_changed\":false,\"application_exit\":null,\"collector_receipt\":%s}\n",s->managed?"true":"false",s->plain?"plain":"normalized",s->plain?"false":"true",s->held?"true":"false",s->aborts,state,s->session,path,(uintmax_t)s->device,(uintmax_t)s->inode,s->noatime?"true":"false",s->start,s->offset,hash,s->last_cut,archive,s->intended,s->sent,s->length,s->parser.length,s->parser.cr?"true":"false",s->parser.page?"true":"false",s->parser.folded_cr,s->parser.inserted_lf,s->parser.pages,s->cuts,fault,receipt?receipt:"null");
+    return fmt(out,cap,"{\"schema\":\"lprip/native-sidecar/1\",\"managed\":%s,\"native_mode\":\"%s\",\"controls_interpreted\":%s,\"held\":%s,\"aborts\":%" PRIu64 ",\"status\":\"%s\",\"session\":\"%s\",\"printer\":\"LP01\",\"source\":%s,\"source_device\":%ju,\"source_inode\":%ju,\"source_noatime\":%s,\"native_capture_start\":%" PRIu64 ",\"native_captured_through\":%" PRIu64 ",\"native_prefix_sha256\":\"%s\",\"report_source_start\":%" PRIu64 ",\"archive\":%s,\"wire_intent_bytes\":%" PRIu64 ",\"wire_accepted_by_fifo\":%" PRIu64 ",\"wire_buffered_bytes\":%zu,\"pending_native_bytes\":%zu,\"pending_cr\":%s,\"pending_page\":%s,\"folded_cr\":%" PRIu64 ",\"inserted_lf\":%" PRIu64 ",\"pages\":%" PRIu64 ",\"cuts\":%" PRIu64 ",\"fault\":%s,\"guest_status_changed\":false,\"application_exit\":null,\"collector_receipt\":%s}\n",s->managed?"true":"false",s->framed_eoj?"framed-eoj":s->plain?"plain":"normalized",s->plain?"false":"true",s->held?"true":"false",s->aborts,state,s->session,path,(uintmax_t)s->device,(uintmax_t)s->inode,s->noatime?"true":"false",s->start,s->offset,hash,s->last_cut,archive,s->intended,s->sent,s->length,s->parser.length,s->parser.cr?"true":"false",s->parser.page?"true":"false",s->parser.folded_cr,s->parser.inserted_lf,s->parser.pages,s->cuts,fault,receipt?receipt:"null");
 }
 static int event(sidecar *s,const char *state,const char *receipt) {
     char buffer[REPLY_LIMIT],metadata[128];
@@ -125,6 +125,15 @@ static int queue_record(void *context,unsigned char cc,const unsigned char *data
     if(needed>s->capacity){size_t cap=needed*2;if(cap>WIRE_LIMIT)cap=WIRE_LIMIT;
         void *p=realloc(s->pending,cap);if(!p)return -1;s->pending=p;s->capacity=cap;}
     s->pending[s->length++]=cc;if(n)memcpy(s->pending+s->length,data,n);s->length+=n;s->pending[s->length++]='\n';return 0;
+}
+static int queue_eoj_close(void *context,const unsigned char *close_bytes,size_t close_len) {
+    (void)close_bytes;(void)close_len;
+    sidecar *s=context;size_t needed=s->length+7;
+    if(needed>WIRE_LIMIT){errno=EOVERFLOW;return -1;}
+    if(needed>s->capacity){size_t cap=needed*2;if(cap>WIRE_LIMIT)cap=WIRE_LIMIT;
+        void *p=realloc(s->pending,cap);if(!p)return -1;s->pending=p;s->capacity=cap;}
+    static const unsigned char end_rec[7]={12,12,12,12,12,12,'\n'};
+    memcpy(s->pending+s->length,end_rec,7);s->length+=7;s->cuts++;s->last_cut=s->offset;return 0;
 }
 static int flush_wire(sidecar *s) {
     if(s->intended>UINT64_MAX-s->length){fault(s,"WIRE_INTENT_OFFSET_OVERFLOW");return -1;}
@@ -150,8 +159,10 @@ static int collector_state(sidecar *s,int initial,int *caught) {
     if(request(s->collector,"STATUS\n",reply,sizeof reply,3)){if(!initial)fault(s,"COLLECTOR_UNAVAILABLE_NO_RECONNECT");return -1;}
     if(!strstr(reply,s->held?"\"status\":\"HELD\"":"\"status\":\"READY\"")||number(reply,"captured",&captured)||number(reply,"closed_through",&closed)){if(!initial)fault(s,"COLLECTOR_NOT_READY");return -1;}
     if(initial&&s->plain&&!strstr(reply,"\"wire_protocol\":\"native-plain/1\""))return -1;
+    if(initial&&s->framed_eoj&&!strstr(reply,"\"wire_protocol\":\"lp01-framed-eoj/1\""))return -1;
     if(initial){uint64_t partial;if(number(reply,"partial_record_bytes",&partial)||partial||captured!=closed||!strstr(reply,"\"input_pending\":false"))return -1;s->base=captured;s->expected_closed=closed;}
-    else if(closed!=s->expected_closed||captured<s->base||captured>s->base+s->sent){fault(s,"COLLECTOR_CHANGED_OR_FOREIGN_PRODUCER");return -1;}
+    else if((!s->framed_eoj&&closed!=s->expected_closed)||(s->framed_eoj&&closed<s->expected_closed)||captured<s->base||captured>s->base+s->sent){fault(s,"COLLECTOR_CHANGED_OR_FOREIGN_PRODUCER");return -1;}
+    if(s->framed_eoj&&closed>s->expected_closed)s->expected_closed=closed;
     if(caught)*caught=captured==s->base+s->sent&&strstr(reply,"\"partial_record_bytes\":0")!=NULL;
     return 0;
 }
@@ -249,11 +260,11 @@ static void serve_client(sidecar *s,int fd) {
 }
 static int new_file(int dir,const char *name) {return openat(dir,name,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);}
 static int run(const char *root,const char *source,const char *from,int quiet,int managed,const char *mode) {
-    sidecar s;memset(&s,0,sizeof s);s.managed=managed;s.plain=!strcmp(mode,"plain");
-    if((!s.plain&&strcmp(mode,"normalized"))||(s.plain&&!managed)){
-        fprintf(stderr,"mode must be normalized, or plain managed by lprip serve\n");return 2;
+    sidecar s;memset(&s,0,sizeof s);s.managed=managed;s.plain=!strcmp(mode,"plain");s.framed_eoj=!strcmp(mode,"framed-eoj");
+    if((!s.plain&&!s.framed_eoj&&strcmp(mode,"normalized"))||((s.plain||s.framed_eoj)&&!managed)){
+        fprintf(stderr,"mode must be normalized, or plain|framed-eoj managed by lprip serve\n");return 2;
     }
-    if(!source||*source!='/'||!from||(strcmp(from,"beginning")&&strcmp(from,"end"))||(!s.plain&&!strcmp(from,"end")&&!quiet)){fprintf(stderr,"run requires absolute --source, --from beginning|end; normalized end-start also requires --quiet\n");return 2;}
+    if(!source||*source!='/'||!from||(strcmp(from,"beginning")&&strcmp(from,"end"))||(!s.plain&&!s.framed_eoj&&!strcmp(from,"end")&&!quiet)){fprintf(stderr,"run requires absolute --source, --from beginning|end; normalized end-start also requires --quiet\n");return 2;}
     s.rootfd=open(root,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     if(s.rootfd<0||private_dir(s.rootfd)||!realpath(root,s.root))die("private runtime root");
     if(strlen(source)>=sizeof s.path)die("source path too long");
@@ -282,7 +293,8 @@ static int run(const char *root,const char *source,const char *from,int quiet,in
     s.raw=new_file(s.sessionfd,"native.bin");s.intent=new_file(s.sessionfd,"v1-intent.bin");s.events=new_file(s.sessionfd,"events.jsonl");
     if(s.raw<0||s.intent<0||s.events<0)die("session evidence files");
     s.hash=EVP_MD_CTX_new();if(!s.hash||EVP_DigestInit_ex(s.hash,EVP_sha256(),NULL)!=1)die("native SHA-256");
-    if(s.plain)ln_init_plain(&s.parser,LINE_LIMIT,queue_record,&s);
+    if(s.framed_eoj)ln_init_framed_eoj(&s.parser,LINE_LIMIT,queue_record,queue_eoj_close,&s);
+    else if(s.plain)ln_init_plain(&s.parser,LINE_LIMIT,queue_record,&s);
     else ln_init(&s.parser,LINE_LIMIT,queue_record,&s);
     int runfd=openat(s.rootfd,".run",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     if(runfd<0||private_dir(runfd))die("collector run directory");
