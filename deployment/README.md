@@ -1,6 +1,16 @@
 # Guarded local spoolripper deployment
 
-**Passive checkpoint version0.4:** use [PLAIN.md](PLAIN.md). Standard LP01 is passively framed in column1; native serve/tui aliases provide operator-only cuts without mandatory QUIET. Interim loss is accepted; consistency/driver work waits for catalog recovery and Y2K. Rebuild includes `test-plain`; the sealed PDF helper selects the consumer protocol from the manifest. Earlier normalized/strict-handover instructions below are retained for their explicit legacy mode.
+> **Authoritative Status (2026-12-23 — Option A `lp01-framed-eoj/1` Supported; `plain` Remains Default):**
+> This notice supersedes the historical "driver work stays deferred" remarks below:
+> - **`--native-mode plain` (default):** Preserved unchanged for unmodified/disabled (`ENABLE=0`) DX10 guests and operator-driven cuts (`PLAIN.md`).
+> - **`--native-mode framed-eoj` (opt-in Option A, `lp01-framed-eoj/1`):** Required when pairing with the promoted `SYS300` guest (`77805ca4...`, where `D300C` + `OQ$COPY` Option A hooks are enabled). Run `make test-framed-eoj` to verify.
+> - **Primary startup boundary:** Promoting `host-reference-pristine-SYS300/system.dsk` does **not** automatically alter `LP01-start-pristine.sh` or existing `plain` host launch scripts; updating primary startup to pass `--native-mode framed-eoj` is an explicit operator step.
+> - **Completion caveats preserved:** A sealed `lp01-framed-eoj/1` report (`application_exit: null`) proves transport-envelope completion (`EOJ + CLOSE`), not guest application exit status or physical printer drain. Historical SCI F1 / foreground-return caveats remain separate.
+> - **Standalone rendering (`cvtpdf.sh`):** Expects `$TOOLS/sim990_1403_filter` (buildable from `contrib/sim990_1403_filter/sim990_1403_filter.c`) and `$TOOLS/prt1403` (<https://github.com/Pynckels/prt1403>); see `MANUAL.md §6`. For standalone rebuilds without historical ZIP archives, use `install-local.sh --rebuild` or `make BUILD=...`.
+
+---
+
+**Passive checkpoint version0.4 (historical):** use [PLAIN.md](PLAIN.md). Standard LP01 is passively framed in column1; native serve/tui aliases provide operator-only cuts without mandatory QUIET. Interim loss is accepted; consistency/driver work waits for catalog recovery and Y2K. Rebuild includes `test-plain`; the sealed PDF helper selects the consumer protocol from the manifest. Earlier normalized/strict-handover instructions below are retained for their explicit legacy mode.
 
 **December16 managed correction:** [MANAGED.md](MANAGED.md) is the current guide. `serve` can own an explicitly configured native LP01 backend; both clients and ncurses use its byte-fenced dispositions. Installer rebuilds now refuse existing control endpoints or held host locks instead of replacing executables underneath the running Dec15 prototype. The absent `bin/cvtpdf` launcher is added without replacing the user's runtime `cvtpdf.sh`, config or other launchers. Older ZIPs below remain historical and unchanged. Driver work stays deferred; no simulator/recovery restart is authorized by the update.
 

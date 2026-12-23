@@ -4,7 +4,7 @@ CPPFLAGS += -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64 -Isrc
 CFLAGS ?= -O2 -g
 CFLAGS += -std=c11 -Wall -Wextra -Wpedantic -Werror
 LDLIBS += -lncurses -ltinfo -lcrypto
-.PHONY: all test test-operator test-native test-managed test-plain test-history test-pdf-helper clean
+.PHONY: all test test-operator test-native test-managed test-plain test-framed-eoj test-history test-pdf-helper clean
 all: $(BUILD)/lprip $(BUILD)/lpnative $(BUILD)/test-protocol $(BUILD)/test-native $(BUILD)/test-plain
 $(BUILD):
 	mkdir -p "$@"
@@ -31,6 +31,8 @@ test-managed: all
 test-plain: all
 	$(BUILD)/test-plain
 	python3 tests/plain_native.py "$(abspath $(BUILD)/lprip)" "$(abspath $(BUILD)/lpnative)"
+test-framed-eoj: all
+	python3 tests/framed_eoj.py "$(abspath $(BUILD)/lprip)" "$(abspath $(BUILD)/lpnative)"
 test-history: all
 	python3 tests/history_sort.py "$(abspath $(BUILD)/lprip)"
 test-pdf-helper:

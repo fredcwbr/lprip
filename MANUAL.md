@@ -116,12 +116,30 @@ report end    : 0x0C 0x0C 0x0C 0x0C 0x0C 0x0C 0x0A
 
 ## 6. Rendering Sealed Reports to IBM 1403 PDF
 
-Use `deployment/cvtpdf.sh` (requires `sim990_1403_filter` and `prt1403` in `TOOLS` or `PATH`):
+`deployment/cvtpdf.sh` invokes **`$TOOLS/sim990_1403_filter`** and **`$TOOLS/prt1403`** directly from the `TOOLS` directory (it does **not** fall back to bare `PATH`; default `TOOLS=/home/fred/co-scientist-outputs/spoolripper/bin`).
 
-```sh
-EVC=0 TOOLS=/path/to/spoolripper/bin \
-  bash deployment/cvtpdf.sh /path/to/reports/LP01/20261223/lp-LP01-000001-xxxxxx.txt
-```
+### Tested Standalone Checkout, Build & Render Recipe
+1. Build `sim990_1403_filter` from the bundled source in [contrib/sim990_1403_filter/](contrib/sim990_1403_filter/) (originated from local `prt1403` contribution commit `25e6272`):
+   ```sh
+   mkdir -p /tmp/lprip-tools
+   cc -O2 -std=c11 -Wall -Wextra -Wpedantic -Werror \
+     contrib/sim990_1403_filter/sim990_1403_filter.c \
+     -o /tmp/lprip-tools/sim990_1403_filter
+   ```
+2. Install upstream **`prt1403`** (Filip Pynckels, GPLv3, <https://github.com/Pynckels/prt1403>) into the same `TOOLS` directory:
+   ```sh
+   git clone https://github.com/Pynckels/prt1403.git /tmp/prt1403
+   pip install -r /tmp/prt1403/requirements.txt
+   cp /tmp/prt1403/prt1403 /tmp/lprip-tools/prt1403
+   chmod +x /tmp/lprip-tools/prt1403
+   ```
+   *(Note: upstream `prt1403` supports `-e`; `--report-trailers` is an optional local enhancement from contribution `09c4a2d`/`25e6272`.)*
+3. Render a sealed `.wire` report:
+   ```sh
+   EVC=0 TOOLS=/tmp/lprip-tools \
+     bash deployment/cvtpdf.sh /path/to/reports/LP01/20261223/lp-LP01-000001-xxxxxx.txt
+   ```
+4. For local alpha rebuilds from a standalone checkout (without historical ZIP archives), use `deployment/install-local.sh --rebuild` or `make BUILD=/path/to/build`.
 
 ### DX10 `PF` Page-Length Alignment
 - DX10's `PF` / `OQ$COPY` defaults to **61 lines/page** when `NUMBER OF LINES/PAGE` is left blank or `0`.

@@ -1,0 +1,22 @@
+# Optional adapter only: existing prt1403 installations do not need a C compiler.
+# SPDX-License-Identifier: GPL-3.0-or-later
+CC ?= cc
+CFLAGS ?= -O2 -std=c11 -Wall -Wextra -Wpedantic -Werror
+LDFLAGS ?=
+BUILD ?= build-sim990
+PYTHON ?= python3
+
+.PHONY: all test test-filter test-renderer
+all: $(BUILD)/sim990_1403_filter
+
+$(BUILD)/sim990_1403_filter: sim990_1403_filter.c
+	mkdir -p "$(BUILD)"
+	$(CC) $(CFLAGS) $< $(LDFLAGS) -o "$@"
+
+test-filter: all
+	SIM990_FILTER="$(abspath $(BUILD)/sim990_1403_filter)" $(PYTHON) tests/test_sim990_filter.py
+
+test-renderer: all
+	SIM990_FILTER="$(abspath $(BUILD)/sim990_1403_filter)" $(PYTHON) tests/test_report_trailers.py
+
+test: test-filter test-renderer
