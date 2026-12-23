@@ -77,8 +77,12 @@ if (( view ));then command -v evince >/dev/null || fail 'evince is unavailable; 
 stage=$(mktemp -d -- "$(dirname -- "$report")/.cvtpdf.XXXXXXXX")
 cleanup() { rm -f -- "$stage/wire.1403.txt" "$stage/report.pdf";rmdir -- "$stage" 2>/dev/null || :; }
 trap cleanup EXIT
+prt_args=(-e)
+if grep -q -- '--report-trailers' "$tools/prt1403" 2>/dev/null; then
+    prt_args+=(--report-trailers)
+fi
 "$tools/sim990_1403_filter" "${filter_options[@]}" < "$report.wire" > "$stage/wire.1403.txt"
-"$tools/prt1403" -e --report-trailers -i "${report##*/}" \
+"$tools/prt1403" "${prt_args[@]}" -i "${report##*/}" \
     -o "$stage/report.pdf" "$stage/wire.1403.txt"
 [[ -s $stage/report.pdf ]] || fail 'Renderer did not create a nonempty PDF'
 ln -T -- "$stage/wire.1403.txt" "$text"
