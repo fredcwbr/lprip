@@ -20,9 +20,10 @@ This project exists because of decades of foundational work by simulator authors
 ### 1. David G. Pitts — `sim990` (TI-990 Simulator)
 Special thanks to **David G. Pitts** for creating and maintaining **`sim990`**, the TI-990 minicomputer simulator that makes running and preserving Texas Instruments DX10 software possible on modern systems.
 
-- **Copyright:** Copyright (c) 2024 David G. Pitts (original `sim990` development since 2003)
+- **Copyright:** Copyright (c) 2024 David G. Pitts (original `sim990` development since 2003; homepage: <https://www.cozx.com/dpitts/ti990.html>)
 - **License:** MIT License
 - **Reference notice:** [third_party/licensing-reference/sim990-3.6.0-MIT-reference.txt](third_party/licensing-reference/sim990-3.6.0-MIT-reference.txt)
+- **Additional `sim990` / TI-990 ecosystem credits:** **Peter Kuschnerus** (2000–2003, `ibmfloat.c` adapted from Hercules) and **Ralph Benzinger** (`xdt99` / `xas99` / `xda99` TMS9900 cross-assembler/disassembler used to verify the companion `lp01-native-eoj` driver extensions).
 
 ### 2. Robert M. Supnik & the SIMH Project
 Special thanks to **Robert M. Supnik** and the **SIMH** (Computer History Simulation Project) community, whose simulator console I/O library (`sim_console.c`) and emulation patterns influenced `sim990` and the broader minicomputer preservation ecosystem.

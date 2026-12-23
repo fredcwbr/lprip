@@ -1,5 +1,13 @@
 # Engineering & DX10 Integration Notes
 
+## Companion Modified Driver (`sim990` / TI-990 RP2040 Project)
+
+The guest-side `LP01` end-of-print driver modification (`LP01 driver end-of-print handling/native-eoj`) is maintained in the companion **TI-990 / RP2040 (`CpuBoard` / `TMS99000`)** repository (<https://github.com/fredcwbr/CpuBoard>) at:
+
+- `TMS99000/software/ti990_os/sim990/lp01-native-eoj/` (`option_a.py`, `patch.py`, `harness.py`, `test_eoj.py`, `test_option_a.py`, `verify_xas.py`, and `review/` assembly/patch artifacts)
+
+`lprip --native-mode plain` (the default) works with unmodified `sim990` / DX10 `LP01`. Enabling `--native-mode framed-eoj` consumes the `lp01-framed-eoj/1` stream emitted when that modified `D300C` + `OQ$COPY` driver is enabled on the guest.
+
 ## 1. Option A (`lp01-framed-eoj/1`) Live DX10 Findings
 
 During end-to-end validation on a real TI-990/10A DX10 3.7.0 (`D300` / `D300C`) guest under `sim990`, the following hardware/OS behaviors were established:

@@ -17,6 +17,11 @@
 12. **SDL Hercules Hyperion** (1403 pipeline/sockdev reference): <https://github.com/SDL-Hercules-390/hyperion>
 13. **Nakazoto.** `1DLIFE.BAS` (radius-2 B23/S24 1D Life), CenturionComputer repository: <https://github.com/Nakazoto/CenturionComputer>
 
+## Companion TI-990 / `sim990` Driver Project
+11. **Frederico Carlos Wilhelms.** `CpuBoard` / `myTI990` (TMS99000 / RP2040 emulator & `sim990` host integration): <https://github.com/fredcwbr/CpuBoard>
+    - Guest `LP01` end-of-print handling driver modification (`LP01 driver end-of-print handling/native-eoj`): `TMS99000/software/ti990_os/sim990/lp01-native-eoj/` (`D300C` LPDSR overlay + `OQ$COPY` worker extension for `lp01-framed-eoj/1`).
+    - `sim990` opt-in unbuffered `LP01` parallel adapter & TI911 CRU `TB` fix: `TMS99000/software/ti990_os/sim990/`.
+
 ## Project Deployment & Protocol Guides
 11. [MANUAL.md](MANUAL.md) — `lprip` CLI, TUI, and `lp01-framed-eoj/1` specification.
 12. [deployment/PLAIN.md](deployment/PLAIN.md) — Passive plain-LP01 mode and operator cuts.

@@ -24,6 +24,14 @@ It replaces fragile silence-timeout heuristics with explicit, lossless report ca
 
 ---
 
+### Companion Guest Driver (`sim990` / TI-990 RP2040 Project)
+The `--native-mode framed-eoj` (`lp01-framed-eoj/1`) profile pairs with the modified DX10 `LP01` driver (`D300C` LPDSR overlay + `OQ$COPY` worker extension, default-off) maintained in the companion **TI-990 / RP2040 (`CpuBoard` / `TMS99000`)** project:
+
+- **Repository:** <https://github.com/fredcwbr/CpuBoard> (`TMS99000/software/ti990_os/sim990/lp01-native-eoj/`, originated from `LP01 driver end-of-print handling/native-eoj`)
+- **Simulator integration:** `TMS99000/software/ti990_os/sim990/` (Dave Pitts' `sim990` with TI911 CRU `TB` fix and opt-in unbuffered `LP01` parallel adapter)
+
+---
+
 ## Documentation Map
 
 | Document | Contents |
