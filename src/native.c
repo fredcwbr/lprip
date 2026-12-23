@@ -88,6 +88,7 @@ int ln_feed(ln_parser *p,const unsigned char *data,size_t n) {
                 p->pending_ff=1;
                 continue;
             }
+            if(c==13 && p->length==0){p->folded_cr++;continue;}
             if(c==10){if(line(p,0))return -1;}
             else if(append(p,c))return -1;
             continue;
