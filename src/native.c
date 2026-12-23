@@ -25,10 +25,10 @@ static int line(ln_parser *p,int synthetic) {
     unsigned char cc=p->page?11:32;const unsigned char *data=p->line;size_t n=p->length;
     if(p->plain){cc=32;if(n&&(data[0]==11||data[0]==12)){cc=data[0];data++;n--;}}
     else if(p->framed_eoj){
-        /* Ordinary DATA: map single leading VT/FF to v1 VT (11); literal 6xFF stays SPACE-prefixed DATA! */
+        /* Ordinary DATA: p->page (from single DX10 CR+FF / leading FF) sets v1 VT (11);
+         * literal 6xFF stays SPACE-prefixed DATA! */
         static const unsigned char sixff[6]={12,12,12,12,12,12};
-        cc=32;
-        if(n && (data[0]==11 || data[0]==12) && !(n==6 && !memcmp(data,sixff,6))){
+        if(!p->page && n && (data[0]==11 || data[0]==12) && !(n==6 && !memcmp(data,sixff,6))){
             cc=11;data++;n--;
         }
     }
@@ -56,7 +56,8 @@ int ln_feed(ln_parser *p,const unsigned char *data,size_t n) {
                     if(!p->in_close)return fail(p,"FRAMED_EOJ_UNEXPECTED_CLOSE_END");
                     p->in_close=0;p->closes++;
                     if(p->eoj_pending){
-                        if(p->length && line(p,1))return -1;
+                        if(p->pending_ff){p->pending_ff=0;if(append(p,12))return -1;}
+                        if((p->length||p->page) && line(p,1))return -1;
                         p->eoj_pending=0;
                         if(p->on_eoj_close && p->on_eoj_close(p->context,p->close_buf,p->close_len))
                             return fail(p,"FRAMED_EOJ_CUT_ERROR");
@@ -67,6 +68,26 @@ int ln_feed(ln_parser *p,const unsigned char *data,size_t n) {
             if(c==0x10){p->dle=1;continue;}
             if(p->in_open>0){if(p->open_len<sizeof p->open_buf)p->open_buf[p->open_len++]=c;p->in_open--;continue;}
             if(p->in_close){if(p->close_len<sizeof p->close_buf)p->close_buf[p->close_len++]=c;continue;}
+            /* Resolve any pending single FF before processing c:
+             * - Another FF (12) starts a multi-FF literal run (e.g. 6xFF): keep verbatim in DATA.
+             * - Any other byte means the prior FF was a genuine DX10 single form-feed:
+             *   flush prior line, set p->page=1 (VT), and fold an immediately following CR/LF. */
+            if(p->pending_ff){
+                p->pending_ff=0;
+                if(c==12){
+                    if(append(p,12)||append(p,12))return -1;
+                    continue;
+                }
+                if(p->length && line(p,1))return -1;
+                if(p->page && line(p,1))return -1;
+                p->page=1;p->pages++;
+                if(c==13){p->folded_cr++;continue;}
+                if(c==10)continue;
+            }
+            if(c==12 && (p->length==0 || p->line[p->length-1]==13)){
+                p->pending_ff=1;
+                continue;
+            }
             if(c==10){if(line(p,0))return -1;}
             else if(append(p,c))return -1;
             continue;
@@ -92,6 +113,7 @@ int ln_feed(ln_parser *p,const unsigned char *data,size_t n) {
 }
 int ln_flush(ln_parser *p) {
     if(p->error)return -1;
+    if(p->pending_ff){p->pending_ff=0;if(append(p,12))return -1;}
     if(p->cr){p->cr=0;if(append(p,13))return -1;}
     return (p->length||p->page)?line(p,1):0;
 }

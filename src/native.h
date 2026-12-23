@@ -10,7 +10,7 @@ typedef struct {
     unsigned char *line;
     size_t length, capacity, limit;
     int cr, page, plain, framed_eoj;
-    int dle, in_open, in_close, eoj_pending;
+    int dle, in_open, in_close, eoj_pending, pending_ff;
     unsigned char open_buf[4], close_buf[4];
     size_t open_len, close_len;
     uint64_t records, pages, folded_cr, inserted_lf;
